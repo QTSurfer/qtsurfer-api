@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.80
+  version: 0.128.81
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -9284,18 +9284,7 @@ components:
             read the `message` of an earlier refusal. An attachment made before this was kept has one entry, its state
             at that time.
           items:
-            type: object
-            required: [state, atMs]
-            properties:
-              state:
-                type: string
-              atMs:
-                type: integer
-                format: int64
-              reason:
-                type: string
-              message:
-                type: string
+            $ref: '#/components/schemas/LiveAttachmentTransition'
     StartLiveRequest:
       type: object
       properties:
@@ -9756,6 +9745,67 @@ components:
             type: string
           example:
             6dj3sdaTj7gzgXWapj7WTtbBizzxfT4C5npTBvqppump: Example token
+    LiveAttachmentTransition:
+      type: object
+      required: [state, atMs]
+      properties:
+        state:
+          type: string
+        atMs:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        message:
+          type: string
+    LiveInstrumentSource:
+      type: object
+      properties:
+        venueType:
+          type: string
+        exchange:
+          type: string
+        segment:
+          type: string
+        type:
+          type: string
+    LiveInstrumentAttachment:
+      type: object
+      description: Its latest attachment (see `LiveAttachment`, whose `transitions` say more).
+      properties:
+        attachmentId:
+          type: string
+        state:
+          type: string
+        reason:
+          type: string
+        message:
+          type: string
+        createdAtMs:
+          type: integer
+          format: int64
+        effectiveAtMs:
+          type: integer
+          format: int64
+    LiveInstrumentPaper:
+      type: object
+      description: What the run's paper trading closed in it.
+      properties:
+        trades:
+          type: integer
+        wins:
+          type: integer
+        pnl:
+          type: number
+    LiveTradeInstrument:
+      type: object
+      required: [symbol]
+      properties:
+        symbol:
+          type: string
+        id:
+          type: string
+          description: For a pool, its address, when the run's sources name it.
     LiveInstrument:
       type: object
       required: [id, source]
@@ -9770,34 +9820,9 @@ components:
           type: string
           description: The `name` the notice that attached it gave it.
         source:
-          type: object
-          properties:
-            venueType:
-              type: string
-            exchange:
-              type: string
-            segment:
-              type: string
-            type:
-              type: string
+          $ref: '#/components/schemas/LiveInstrumentSource'
         attachment:
-          type: object
-          description: Its latest attachment (see `LiveAttachment`, whose `transitions` say more).
-          properties:
-            attachmentId:
-              type: string
-            state:
-              type: string
-            reason:
-              type: string
-            message:
-              type: string
-            createdAtMs:
-              type: integer
-              format: int64
-            effectiveAtMs:
-              type: integer
-              format: int64
+          $ref: '#/components/schemas/LiveInstrumentAttachment'
         firstSignalAtMs:
           type: integer
           format: int64
@@ -9807,15 +9832,7 @@ components:
           format: int64
           description: When the newest was produced.
         paper:
-          type: object
-          description: What the run's paper trading closed in it.
-          properties:
-            trades:
-              type: integer
-            wins:
-              type: integer
-            pnl:
-              type: number
+          $ref: '#/components/schemas/LiveInstrumentPaper'
     LiveInstrumentPage:
       type: object
       required: [instruments]
@@ -9837,14 +9854,7 @@ components:
           type: string
           description: The paper account it belongs to (see `GET /live/{runId}/paper`).
         instrument:
-          type: object
-          required: [symbol]
-          properties:
-            symbol:
-              type: string
-            id:
-              type: string
-              description: For a pool, its address, when the run's sources name it.
+          $ref: '#/components/schemas/LiveTradeInstrument'
         side:
           type: string
           description: '`long` or `short`.'
@@ -9932,7 +9942,7 @@ components:
     LiveSignalPage:
       type: object
       required: [signals]
-      description: One page of a run's recorded signals, oldest first.
+      description: One page of a run's recorded signals, in the requested order.
       properties:
         signals:
           type: array

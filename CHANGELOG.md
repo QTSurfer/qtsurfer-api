@@ -7,6 +7,14 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.81] — 2026-12-01
+
+### Fixed
+
+- Name the live attachment transition and nested instrument and trade schemas so generated clients
+  expose stable type names. The JSON shapes are unchanged.
+- Describe the signal page order as requested by the caller, including descending reads.
+
 ## [0.128.80] — 2026-12-01
 
 ### Added
