@@ -620,22 +620,57 @@ Inside either body `$context` is the attachment, with these accessors and nothin
 
 The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: text values, as they
 were sent (see [What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A strategy that
-decides with its own threshold on a score the provider sends:
+reads a score the provider sends, enters only the sources that pass its threshold, sizes the entry by the score, and leaves
+on a target or a stop:
 
 ```
 strategy "Score gate" kline
 
-param minScore = 60 "Lowest signal.score worth watching"
+param minScore      = 60  "Lowest signal.score worth entering"
+param minSizePct    = 2   "Entry size at the lowest score that enters, percent of the funds"
+param maxSizePct    = 10  "Entry size at a score of 100, percent of the funds"
+param takeProfitPct = 5   "Gain over the entry that sells and detaches (percent)"
+param stopLossPct   = 3   "Loss under the entry that sells and detaches (percent)"
 
+// The notice's data reaches the strategy here. The score is kept per instrument in the global store
+// as an integer; a notice without a readable score keeps -1, which never enters.
 onAttach {
-  String raw = $context.getData("signal.score");
-  if (raw.isEmpty()) return;                       // this attachment carries no score
+  if ($context.getInstrumentCount() == 0) return;
+  int score = -1;
   try {
-    if (Double.parseDouble(raw) >= minScore && $context.getInstrumentCount() > 0) {
-      getStateStore($context.getInstrument(0)).set("watching");
-    }
+    score = (int) Double.parseDouble($context.getData("signal.score"));
   } catch (NumberFormatException notANumber) {
-    // the provider sent text there: not a score
+    // the provider sent text (or nothing) there: not a score
+  }
+  $globalStore.setState("score:" + $context.getInstrument(0), score);
+}
+
+onDetach {
+  if ($context.getInstrumentCount() > 0) {
+    $globalStore.clear("score:" + $context.getInstrument(0));
+  }
+}
+
+// One-second window on the price: enters once, with a size that follows the score, and leaves on a target or a stop.
+Main s1 {
+  if (store.is("done")) return;
+  int score = (Integer) $globalStore.getState("score:" + instrument.symbol(), -1);
+
+  if (!store.is("long")) {
+    if (score < minScore) return;
+    double share = (Math.min(score, 100) - minScore) / Math.max(1.0, 100.0 - minScore);
+    emitBuy(price, minSizePct + (maxSizePct - minSizePct) * share);
+    store.set("long");
+    store.setState("entry", price);
+    return;
+  }
+
+  double gainPct = (price / (Double) store.getState("entry", 0.0) - 1.0) * 100.0;
+  if (gainPct >= takeProfitPct || gainPct <= -stopLossPct) {
+    emitSell(price);
+    store.unset("long");
+    store.set("done");
+    detach();
   }
 }
 ```
@@ -719,9 +754,24 @@ strategies](strategy_coding.md#attaching-and-detaching-a-source).
 
 ## Sizing
 
-A strategy says when and which way, not how much. `emitBuy(price)` and `emitSell(price)` carry a price and nothing
-else, and no call puts a quantity or a notional on a signal. The size of each entry is a setting of the run,
-`percentAmountToLock`: the percentage of the account's free balance that an entry locks, above 0 and up to 100.
+A strategy says when and which way, and may say how much of the account an entry takes. `emitBuy(price)` and
+`emitSell(price)` carry a price and nothing else, and then the size of each entry is a setting of the run,
+`percentAmountToLock`: the share of the account's funds that an entry locks, in percent, above 0 and up to 100, and
+never more than the balance that is free. Entries opened on one account lock the same share each: with `10` on an
+account of 100, two open entries lock 10 each.
+
+`emitBuy(price, sizePercent)` is the same call with a size of its own for that entry, in percent of the account's
+funds, above 0 and up to 100 (a value outside that range is an error in the strategy). It wins over
+`percentAmountToLock` for that entry, and it never locks more than the balance that is free:
+
+```
+emitBuy(price, 5);   // this entry takes 5% of the account's funds
+```
+
+`emitSell(price, sizePercent)` says how much of the open position that sell closes, in percent. It matters only in
+multiple-long execution (`setExecutionMode(ExecutionMode.LONG_MULTI)`), where entries stack: each sell closes that
+share of what is still open, so two sells of 50 close a half and then a half of the rest, three quarters in all. In
+the default long execution a sell closes the position whatever size it carries.
 
 Where you give it depends on the run: `baseConfig` for a [backtest](backtest_execute.md) or a
 [sweep](backtest_sweep.md), the `paper` block for a [paper live run](live_paper.md). Left out, a backtest puts the

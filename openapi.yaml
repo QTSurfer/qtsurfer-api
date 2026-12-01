@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.76
+  version: 0.128.77
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -6851,7 +6851,7 @@ components:
           format: double
           exclusiveMinimum: 0
           maximum: 100
-          description: Share of the free balance each entry locks, in percent (0-100]. Omitted, a backtest sizes every entry with everything available.
+          description: Share of the account's funds each entry locks, in percent (0-100], never more than the balance that is free. Omitted, a backtest sizes every entry with everything available.
     ExecuteSweepRequest:
       type: object
       required: [strategyId, sweep]
@@ -9087,7 +9087,7 @@ components:
           exclusiveMinimum: 0
           maximum: 100
           description: >-
-            Share of the account's free balance each entry locks, in percent. Omitted, the
+            Share of the account's funds each entry locks, in percent, never more than the balance that is free. Omitted, the
             strategy's own setting applies, and without one 10% (the whole free balance, as a
             backtest, with `accounts: instrument`, where nothing is shared).
         output:

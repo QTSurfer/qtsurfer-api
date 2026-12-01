@@ -46,18 +46,18 @@ so one object moves between a backtest and a live run unchanged:
 | `feeRate` | `0.001` | Fee rate for both sides (0.001 = 0.1%). |
 | `buyFeeRate` / `sellFeeRate` | `feeRate` | Per-side rates; override `feeRate`. |
 | `feeLeg` | `RECEIVED` | Which asset fees are charged in: `RECEIVED`, `QUOTE` or `BASE`. |
-| `percentAmountToLock` | see below | Share of the account's free balance each entry locks, in percent (0–100]. |
+| `percentAmountToLock` | see below | Share of the account's funds each entry locks, in percent (0–100], never more than the balance that is free. |
 | `output` | `separate` | `separate`, or `mix` to also write paper items into the run's signals (see [below](#output-separate-or-mix)). |
 | `accounts` | `currency` | `currency`: one shared account per quote currency. `instrument`: one isolated account per instrument, each with its own `initialFunding` (see [One account per instrument](#one-account-per-instrument)). |
 
 The run's own `GET /strategy/{strategyId}/live` returns the block as accepted: `feeRate` resolved
 into `buyFeeRate`/`sellFeeRate`, defaults filled in, `feeLeg` upper-cased.
 
-**Sizing.** Without `percentAmountToLock`, each entry locks 10% of the account's free balance, unless
-the strategy sets its own. A backtest defaults to all-in instead, but a live run trades several pairs
+**Sizing.** Without `percentAmountToLock`, each entry locks 10% of the account's funds, unless
+the strategy sets its own (`emitBuy(price, sizePercent)`, see [Sizing](qtscript.md#sizing)). A backtest defaults to all-in instead, but a live run trades several pairs
 at once, and all-in would let the first one hold the whole account. With `20`, as above, the first
-entry locks 200 of the 1000, and a second entry opened while the first is still open locks 20% of the
-800 left: 160.
+entry locks 200 of the 1000, and a second entry opened while the first is still open locks 200 too: each
+entry takes that share of the funds, and never more than the balance that is free.
 
 ### What is refused
 
@@ -227,8 +227,8 @@ account:
 
 **What the breakdown is, and what it is not.** It is exact for what was realised. It is not how the
 instrument would have done on its own: its entries depended on what the others had already locked from
-the same account (with `percentAmountToLock: 20`, a second entry locks 20 % of what the first left
-free), so a different mix of instruments would have sized it differently. It answers which instrument
+the same account (with `percentAmountToLock: 20`, an entry locks 20 % of the funds but never more than
+what the others left free, so a full account sizes it smaller), so a different mix of instruments would have sized it differently. It answers which instrument
 adds to the account and which one takes away.
 
 ### An account per instrument

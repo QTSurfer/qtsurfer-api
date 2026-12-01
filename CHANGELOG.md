@@ -7,6 +7,28 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.77] — 2026-12-01
+
+### Changed
+
+- **A strategy can say how much of the account an entry takes.** `emitBuy(price, sizePercent)` (QTScript, and Java inside a window
+  listener) gives that entry a size of its own, in percent of the account's funds, above 0 and up to 100, which wins over the run's
+  `percentAmountToLock` and never locks more than the balance that is free; a value outside the range is an error in the strategy.
+  `emitSell(price, sizePercent)` says how much of the open position the sell closes, and matters only in multiple-long
+  execution (`LONG_MULTI`); in the default long execution a sell closes the position. At strategy-class level, in Java, the size is
+  set with `setSizePercent(percent)` on the signal. No route changes.
+
+### Fixed
+
+- **The size of an entry is a share of the account's funds, not of what is left.** The guides and the descriptions of
+  `percentAmountToLock` said an entry locks a percentage of the free balance, and the example had a second entry locking 20% of
+  what the first left. An entry locks that share of the funds and never more than the free balance: with `20` on 1000, two open
+  entries lock 200 each.
+- **The `Score gate` example of the guides goes on past `onAttach`**, in QTScript and in Java, the same in both: it keeps the score of each
+  source, enters only the sources that pass a threshold, sizes the entry by the score with `emitBuy(price, sizePercent)`, and sells and
+  detaches on a target or a stop. The Java guide had no example of reading the `data` of a notice; it has this one. Both were compiled
+  and run against the engine the platform runs.
+
 ## [0.128.76] — 2026-12-01
 
 ### Changed
