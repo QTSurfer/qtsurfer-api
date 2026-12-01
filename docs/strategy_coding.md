@@ -525,7 +525,10 @@ public class Watcher extends AbstractKlineStrategy {
 without segments); `getVenueType()` (the enum `VenueType`: `CEX`, `DEX`) and `getType()` (the enum `MarketDataSource`:
 `Ticker`, `KLine`, `FundingRate`), with `getVenueTypeName()` (`"cex"` or `"dex"`) and `getTypeName()` (`"ticker"`,
 `"kline"` or `"funding"`) as the same values in text; `getInstrumentCount()`, `getInstrument(int)` (the symbol),
-`hasInstrument(String)` and `instrumentList()`; `isWarmingUp()`; and `getReason()`, never `null`: `""` on an attach and, on
+`hasInstrument(String)` and `instrumentList()`; `isWarmingUp()`; `getData(String)` (the text the notice that made the
+attachment carried under that key, `""` when it carried none), `hasData(String)`, `getDataCount()` and `getDataKey(int)` (the
+keys, in alphabetical order), all empty for an attachment that does not come from a notice and in a backtest (see [What the
+strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)); and `getReason()`, never `null`: `""` on an attach and, on
 a detach, one of `REASON_OWNER`, `REASON_REFUSED`, `REASON_POOL_GONE`, `REASON_CAPACITY`, `REASON_FUNDS` or `REASON_STRATEGY` (as text:
 `"OWNER"`, ...). A source dropped for lack of data, and a `dex` pool of a pair the run already reads (`SAME_PAIR` on the attachment), arrive as `REASON_REFUSED`.
 

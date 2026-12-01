@@ -422,7 +422,8 @@ acceptance; `state` says when it has happened.
 
 `attachments` is a list on the run, in `GET /strategy/{strategyId}/live` and `GET /live/{runId}`: for each one its
 `attachmentId`, the `source` as the platform holds it, `warmFrom`, `resolveInstrument`, your `ref`, `state`, `reason` and `message` when
-there is something to say, `createdAtMs` and `effectiveAtMs`. The run's `sources` are the sources of its attachments that
+there is something to say, `data` when the attachment was made by a [signal-channel notice](signals.md#what-the-strategy-reads-from-a-notice)
+that carried some (the same text the strategy reads in `onAttach`), `createdAtMs` and `effectiveAtMs`. The run's `sources` are the sources of its attachments that
 are `ATTACHING` or `ATTACHED`, and empty while it waits.
 
 | `state` | What it means |
@@ -435,13 +436,22 @@ are `ATTACHING` or `ATTACHED`, and empty while it waits.
 
 `reason` is a string that may gain values: `OWNER` (you detached it), `REFUSED` (the platform refused it), `POOL_GONE` (a
 `dex` pool stopped being followed), `CAPACITY` (the platform has no room to follow it), `SAME_PAIR` (a `dex` pool of a pair the run
-already reads through another pool), `STRATEGY` (the strategy asked for it) and `NO_DATA` (the instrument,
-of a centralized exchange, sent nothing for five minutes: it may be one that the platform does not capture). A run started with a `dex`
+already reads through another pool), `STRATEGY` (the strategy asked for it) and `NO_DATA` (the platform has had
+no data for the source for a while: an instrument of a centralized exchange that it does not capture, or a `dex` pool or token whose data does not arrive). A run started with a `dex`
 source that the platform will not follow fails as it always has (see [Why a run failed or
-stopped](#why-a-run-failed-or-stopped)), and so does one whose first source, attached while it waited, is such a pool. A pool
-attached to a run that is already reading is taken away instead, without failing the run: it ends `DETACHED` with the
+stopped](#why-a-run-failed-or-stopped)). A pool attached afterwards is not like that, whether the run is already reading or is
+waiting: a pool that the platform will not follow never fails the run. The attachment ends `DETACHED` with the
 `reason` `REFUSED` (it is not a pool of that protocol on that chain) or `CAPACITY` (the platform has no room to follow it),
-usually within half a minute of the attach taking effect, and the strategy's `onDetach` is told `CAPACITY` when the platform has no room and `REFUSED` otherwise, `SAME_PAIR` included.
+usually within half a minute of the attach taking effect; the run goes on with the sources it reads, or waits for the next attach if it had none,
+and the strategy's `onDetach` is told `CAPACITY` when the platform has no room and `REFUSED` otherwise, `SAME_PAIR` included.
+
+A pool or a token that stops delivering is taken away the same way. While it follows a pool the platform publishes a candle every second,
+a flat one when nothing traded, so a market that is only quiet never looks like this; when the platform has had no candle of the source
+for a while (its data provider is not delivering, or a token has not traded since you attached it) the attachment ends `DETACHED` with the
+`reason` `NO_DATA`, its place in your plan is free again, and the strategy's `onDetach` is told `REFUSED`. It is applied without waiting for
+a candle, which a silent source never sends, so a run whose sources are all silent lets them go and then waits for the next attach. A detach
+closes nothing: a position the strategy holds in the source stays as it is (see [A strategy that leaves a
+source](#a-strategy-that-leaves-a-source)). A notice about the same instrument made later attaches it again.
 
 ### Detaching
 

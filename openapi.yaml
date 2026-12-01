@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.75
+  version: 0.128.76
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -8942,10 +8942,18 @@ components:
           description: '`ATTACHING` (accepted; it takes effect at `effectiveAtMs`), `ATTACHED` (the run is reading it), `DETACHING` (a detach is accepted), `DETACHED` (the run no longer reads it) or `REFUSED` (the platform could not follow it; the run stays as it was). The set may grow: read an unknown value as a source in transition.'
         reason:
           type: string
-          description: 'Why it is `DETACHED` or `REFUSED`, when there is something to say: `OWNER` (you detached it), `REFUSED` (the platform refused it), `POOL_GONE` (a `dex` pool stopped being followed), `CAPACITY` (the platform has no room to follow it), `STRATEGY` (the strategy asked for it) or `NO_DATA` (an instrument of a centralized exchange that the platform does not capture sent nothing for five minutes). The set may grow.'
+          description: 'Why it is `DETACHED` or `REFUSED`, when there is something to say: `OWNER` (you detached it), `REFUSED` (the platform refused it), `POOL_GONE` (a `dex` pool stopped being followed), `CAPACITY` (the platform has no room to follow it), `STRATEGY` (the strategy asked for it) or `NO_DATA` (the platform has had no data for the source for a while: an instrument of a centralized exchange that it does not capture, or a `dex` pool or token whose data does not arrive). The set may grow.'
         message:
           type: string
           description: A sentence saying more about a `REFUSED` attachment. Do not parse it.
+        data:
+          type: object
+          additionalProperties:
+            type: string
+          description: >-
+            What the notice that made this attachment carried in its `data`, as text, the same keys and values the
+            strategy reads in `onAttach`. Absent for an attachment that does not come from a notice and for a notice that
+            carried none.
         createdAtMs:
           type: integer
           format: int64
@@ -10010,11 +10018,12 @@ components:
             type: string
             minLength: 1
             maxLength: 256
-          maxProperties: 16
+          maxProperties: 32
           description: >-
-            Anything else you want subscribers to read with the notice, as text: up to 16 entries, each key lower case
+            Anything else you want subscribers to read with the notice, as text: up to 32 entries, each key lower case
             (letters, digits, `_`, parts separated by `.`, up to 64 characters) and each value 1 to 256 characters with no
-            control characters. It is shown with the delivery; it does not reach the strategy.
+            control characters. It is shown with the delivery, and the strategy of the run the notice feeds reads it in
+            `onAttach` (see the Signals guide).
     SignalNoticeAccepted:
       type: object
       required: [noticeId, deliveries, receivedAtMs, expiresAtMs]

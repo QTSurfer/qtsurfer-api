@@ -161,7 +161,7 @@ POST /signals/channels/{channelId}/notices
 | `source` | Required. The instrument: a source as a start takes it (see [Sources](live.md#sources)), without `type` and with the instruments named one by one. For a `cex` source, 1 to 10 pairs, with no `*`. For a `dex` source, exactly one pool. |
 | `ref` | Optional, up to 64 characters. It names the alert, not the instrument: the instrument is already in `source`. The same `ref` to the same channel answers the notice it made while that notice has not expired (before its `expiresAtMs`), so a retried request or a repeated alert is safe, and that repeat does not count against the channel's rate. Once the notice has expired, the same `ref` makes a new notice, which counts against the rate like any other: an alert about the same instrument a while later is delivered. |
 | `expiresIn` | Optional, `1` to `3600` seconds, `300` by default. A delivery not made by then is `EXPIRED`. A subscription whose delay is longer than this never receives the notice. |
-| `data` | Optional. Text for buyers to read with the notice: up to 16 entries. Keys are lower case (letters, digits, `_`, parts separated by `.`), up to 64 characters. Values are 1 to 256 characters with no control characters. It does not reach the strategy. |
+| `data` | Optional. Text for buyers to read with the notice: up to 32 entries. Keys are lower case (letters, digits, `_`, parts separated by `.`), up to 64 characters. Values are 1 to 256 characters with no control characters. The strategy of a run the notice feeds reads them in `onAttach`: see [What the strategy reads from a notice](#what-the-strategy-reads-from-a-notice). |
 
 `deliveries` is how many runs the notice goes to: those fed, when it is published, by a subscription that is active
 and not expired. What each delivery did is the buyer's to read; `GET /signals/channels/{channelId}/notices` shows you
@@ -185,6 +185,34 @@ or in `source`, is `400`. Two tokens can share a name or a symbol; only the mint
 instrument and the `ref` is not.
 
 What else a buyer should read with the alert, such as the token's name, goes in `data`.
+
+### What the strategy reads from a notice
+
+A notice reaches a run as a source attached to it, and the strategy of that run is told of the attachment in `onAttach`
+([QTScript](qtscript.md#attaching-and-detaching-a-source), [Java](strategy_coding.md#attaching-and-detaching-a-source)).
+The attachment carries the `data` of the notice, so a strategy can decide with its own thresholds on what the provider
+said. In QTScript, `$context.getData("signal.score")` is the value of that key as text, and `""` when the notice did not
+carry it; `$context.hasData(key)`, `$context.getDataCount()` and `$context.getDataKey(i)` say what was sent. A Java
+strategy reads the same four from the `StrategyContext` it is given.
+
+- **The values are text, as they were sent.** What is a number, and what a score has to reach, is the strategy's to
+  decide; a provider may send anything within the limits above, so a strategy parses defensively.
+- **What a key means is the provider's to say.** The platform does not interpret `data`: which keys a channel sends, what
+  they measure and the direction of a scale (whether a higher number is better or worse) are for the provider to document
+  to its buyers, and a strategy that reads a key follows that documentation.
+- **Only an attachment made from a notice carries data.** The source a run starts with and one attached by hand
+  (`POST /live/{runId}/attachments`) have none, and a backtest has none: the accessors answer `""` and `0`.
+- **You can read what the strategy was given.** The attachment shows it as `data` in the run's `attachments`
+  ([Reading the attachments](live.md#reading-the-attachments)), the same keys and values.
+- **`onAttach` runs when it runs for that attachment, with the data the attachment was made with.** A subscription with a
+  delay makes the attachment after the delay. For a `dex` source `onAttach` runs when the pool delivers its first candle
+  ([The instrument of a pool](live.md#the-instrument-of-a-pool)), or at once if it was attached with
+  `resolveInstrument: false`; the data is the same either way.
+- **A run that already reads the instrument keeps what it has.** A later notice about an instrument the run reads is
+  answered with the attachment that exists, with the data it was made with: the strategy is not told a second time.
+- **The data is the provider's text for the buyer, who already reads it with the notice.** The strategy of the buyer's run
+  reads it and can pass it on in what it emits, as it can any value it reads; a provider should send nothing it does not
+  want a buyer's strategy to see.
 
 ### Through the webhook address
 

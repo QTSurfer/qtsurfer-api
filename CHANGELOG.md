@@ -7,6 +7,23 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.76] — 2026-12-01
+
+### Changed
+
+- **The strategy of a run reads the `data` of the notice that attached its source.** The `data` of a signal-channel notice was
+  text for buyers to read with it and "did not reach the strategy". It now does: the attachment the notice makes carries it, and
+  `onAttach` reads it with `$context.getData(key)`, `hasData(key)`, `getDataCount()` and `getDataKey(i)` in QTScript, and the same
+  four on the `StrategyContext` in Java. The values are the provider's text, as sent, and the limits of `data` do not change. An
+  attachment that does not come from a notice, and a backtest, have no data. A later notice about an instrument the run already
+  reads is answered with the attachment that exists, with the data it was made with. A `dex` pool or token that stops delivering is
+  taken away with the `reason` `NO_DATA`, which was only described for a centralized exchange: its place in the plan is free again and
+  the strategy's `onDetach` is told `REFUSED`. A run that waits, and that is given a `dex` pool the platform will not follow, no longer
+  fails: the attachment ends `DETACHED` with the `reason` `REFUSED` or `CAPACITY` and the run waits for the next attach, as one that is
+  already reading does; only a run started with such a pool fails, as before. The `data` of a notice may hold up to 32 entries,
+  where it held 16: the other limits of `data` do not change, and a notice of up to 16 entries is accepted as before. The run's `attachments` show it too:
+  `LiveAttachment` has a new optional `data` object, absent when there is none. No route changes.
+
 ## [0.128.75] — 2026-11-28
 
 ### Changed

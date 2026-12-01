@@ -614,6 +614,31 @@ Inside either body `$context` is the attachment, with these accessors and nothin
 | `$context.hasInstrument("BTC/USDT")` | whether it reads that instrument |
 | `$context.isWarmingUp()` | whether the attachment has a warm-up to replay (`warmFrom` above `0`) |
 | `$context.getReason()` | never `null`: `""` in `onAttach`; in `onDetach` one of `"OWNER"`, `"REFUSED"`, `"POOL_GONE"`, `"CAPACITY"`, `"FUNDS"` or `"STRATEGY"`. A source dropped for lack of data, and a `dex` pool of a pair the run already reads (`SAME_PAIR` on the attachment), arrive as `"REFUSED"` |
+| `$context.getData("signal.score")` | the value the notice that made this attachment carried under that key, a `String`; `""` when it carried none, and for an attachment that does not come from a notice |
+| `$context.hasData("signal.score")` | whether the notice carried that key |
+| `$context.getDataCount()`, `$context.getDataKey(i)` | how many entries the notice carried, and the `i`th key, in alphabetical order |
+
+The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: text values, as they
+were sent (see [What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A strategy that
+decides with its own threshold on a score the provider sends:
+
+```
+strategy "Score gate" kline
+
+param minScore = 60 "Lowest signal.score worth watching"
+
+onAttach {
+  String raw = $context.getData("signal.score");
+  if (raw.isEmpty()) return;                       // this attachment carries no score
+  try {
+    if (Double.parseDouble(raw) >= minScore && $context.getInstrumentCount() > 0) {
+      getStateStore($context.getInstrument(0)).set("watching");
+    }
+  } catch (NumberFormatException notANumber) {
+    // the provider sent text there: not a score
+  }
+}
+```
 
 For a `dex` source the attachment reads one instrument, the pair the pool's candles carry (`Rocco/WETH`), and `onAttach`
 runs when the pool delivers its first candle, just before it ([The instrument of a pool](live.md#the-instrument-of-a-pool)).
