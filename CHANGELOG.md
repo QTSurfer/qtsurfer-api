@@ -7,6 +7,37 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.80] — 2026-12-01
+
+### Added
+
+- **`GET /live/{runId}/signals` reads newest first, and by instrument id and kind.** `order=desc` gives the newest signals first, with
+  `_links.next` going back in time, so "the latest N" is one request; it answers without holding. `instrumentId` keeps the signals of
+  one or more instruments by `instrument.id` (a pool's address: the way to ask for an instrument whose symbol is a short form of it),
+  and `kind` keeps one or more kinds. Both are checked on each signal, so a page can come back short and still carry `_links.next`.
+  `limit` now caps at 500. A cursor continues in the order it was given in.
+- **`GET /live/{runId}/deliveries`**: what one of your runs received, across every subscription and channel that feeds it, with
+  `status` to narrow it. Each delivery is a `SignalDelivery` with the `subscriptionId`, `channelId` and `channelName` it came
+  through. The run's owner only.
+- **`GET /live/{runId}/trades`**: the trades a paper run closed, newest first, kept with the run (unlike its signals), by `instrument`
+  or `instrumentId`: account, instrument (`symbol`, and `id` for a pool), side, `openedAtMs`, `closedAtMs`, `heldMs`, `enterAmount`,
+  `exitAmount`, `pnl` and `gainPct`.
+- **`GET /live/{runId}/instruments`**: every instrument a run of yours reads or has read, those it reads now first, each with its
+  `symbol`, `name`, `source`, latest `attachment`, `firstSignalAtMs`/`lastSignalAtMs` and, for a paper run, `paper` (trades, wins,
+  PnL). The run's owner only.
+- **Each attachment carries `transitions`**: every change it went through, with `state`, `atMs`, `reason` and `message`.
+- **`GET /live/{runId}` carries an `ETag`** and answers `304` to an `If-None-Match` that names it, while the run reads the same.
+- **`GET /live` gives each run `names`**: what the notices that attached its instruments called them, by instrument.
+
+### Changed
+
+- **`GET /live/{runId}/signals` says what a read waits for.** The answer holds what is there: it does not wait until `limit` signals
+  exist, so a page can be short, and `_links.next` is present whenever there may be more. A running run with nothing to
+  show yet may be held for a moment for a signal that arrives, and comes back as soon as one does, or empty; any other run (stopped,
+  failed, waiting for a source, still starting) is answered at once. The hold is the server's and a request cannot lengthen it. An
+  empty answer is not a reason to read again straight away: keep a pause of your own between reads. `availableSinceMs` is absent while
+  nothing is retained yet (it was sent as a date in the year 1). Behaviour only: no route, parameter or field is added.
+
 ## [0.128.79] — 2026-12-01
 
 ### Added

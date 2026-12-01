@@ -17,6 +17,9 @@ change its parameters without restarting it.
 | `POST` | `/live/{runId}/attachments` | Attach a market-data source to it |
 | `DELETE` | `/live/{runId}/attachments/{attachmentId}` | Detach a source |
 | `GET` | `/live/{runId}/signals` | Read the signals it has already produced |
+| `GET` | `/live/{runId}/deliveries` | What it received from the signal channels that feed it |
+| `GET` | `/live/{runId}/trades` | The trades its paper trading closed |
+| `GET` | `/live/{runId}/instruments` | Every instrument it reads or has read, with what is known of each |
 | `GET` | `/live/{runId}/paper` | Read its paper trading — see [Paper trading](live_paper.md) |
 | `GET` | `/live/{runId}/paper/equity` | Read one paper account's equity curve, in the shape of every [equity curve](equity_curves.md) — see [Paper trading](live_paper.md) |
 | `POST` | `/live/token` | Mint a WebSocket connection token |
@@ -425,6 +428,19 @@ acceptance; `state` says when it has happened.
 there is something to say, `data` when the attachment was made by a [signal-channel notice](signals.md#what-the-strategy-reads-from-a-notice)
 that carried some (the same text the strategy reads in `onAttach`), `createdAtMs` and `effectiveAtMs`. The run's `sources` are the sources of its attachments that
 are `ATTACHING` or `ATTACHED`, and empty while it waits.
+
+Each attachment also carries `transitions`: every change it went through, oldest first, each with its `state`, when
+(`atMs`), and its `reason` and `message` when there was something to say. That is how to tell since when a source the run
+let go had been read, or what an earlier refusal said.
+
+`GET /live/{runId}` carries an `ETag`: send it back in `If-None-Match` and, while nothing about the run changed, the
+answer is `304` with no body. A page that follows a run reads it as often as it likes for almost nothing. In `GET /live`,
+each run carries `names`: what the notices that attached its instruments called them, by instrument, so a list can show a
+pool's name rather than its address.
+
+`GET /live/{runId}/instruments` puts it together per instrument: one entry for each instrument the run reads or has
+read, those it reads now first, with its `symbol`, its `name`, its `source`, its latest `attachment`, when the oldest and
+newest of its retained signals were produced, and what a paper run closed in it. A page of a run reads it in one request.
 
 | `state` | What it means |
 |---|---|
@@ -995,8 +1011,20 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/signals?sinceMs=1758330000000&limit=20
 Each entry is the same shape the channel pushes — the table above applies unchanged, except that
 `stage` here is whichever stage the run was in when the signal was produced, so a sandbox run's
 signals read back as `sandbox`. Page with `_links.next` while it is present; `limit` defaults to 20
-and caps at 100. Readable by the run's owner, and by anyone if the run is `public` — the same rule
+and caps at 500. Readable by the run's owner, and by anyone if the run is `public` — the same rule
 the channel applies to a subscription.
+
+### Newest first
+
+`order=desc` gives the newest signals first, and its `_links.next` goes back in time: the next page
+holds the signals before the oldest of this one. It is the way to show "the latest N" in one request:
+
+```
+GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/signals?order=desc&limit=30
+```
+
+A newest-first read answers with what is there, without holding, and `sinceMs` is then how far back
+to go. A cursor continues in the order it was given in: passing it with the other `order` is a `400`.
 
 ### Filtering by instrument
 
@@ -1019,13 +1047,25 @@ run's own `sources`, or in a signal's `instrument.symbol`).
 `paper`, `system`. With no `type` the first five are returned and `system` is not. It combines with `instrument` — `?type=hint&instrument=*/USDT` is every hint on a USDT pair.
 Both filters are carried over into `_links.next`, so following it keeps the same selection.
 
+### Filtering by instrument id and kind
+
+`instrumentId` keeps the signals of one or more instruments by the `instrument.id` they carry,
+comma-separated and matched exactly. For a pool, whose symbol is a short form of its address, this is
+the way to ask for one instrument: pass the address. It cannot be combined with `instrument`.
+`kind` keeps one or more kinds (`?type=hint&kind=BUY,SELL`).
+
+These two are checked on each signal rather than on the record as a whole, so when few of the
+signals read match, a page can come back short, or even empty, and still carry `_links.next`.
+Follow it: it goes on from where the read stopped.
+
 ### The window moves, and cursors expire
 
 Signals are kept for a limited span, and the oldest are discarded continuously as new ones arrive.
 How far back you can read is therefore not a fixed number of hours: a run producing a lot of signals
 consumes that span faster, and so do other runs sharing it. Two consequences worth designing for:
 
-- **`availableSinceMs`** in every response is the oldest moment still answerable. Asking for a
+- **`availableSinceMs`** in a response is the oldest moment still answerable (it is absent while
+  nothing is retained yet). Asking for a
   `sinceMs` older than that is not an error: you are served from `availableSinceMs` onwards, and
   the field tells you that is what happened.
 - **A cursor can expire**, and on a busy run it can expire within minutes. When the position it
@@ -1041,6 +1081,20 @@ consumes that span faster, and so do other runs sharing it. Two consequences wor
   history, fetch the pages you need in one pass rather than holding a cursor across a user's
   think-time.
 
+### What a read waits for, and how to follow a run
+
+A read answers with the signals that are there. It does not wait until `limit` of them exist, so a
+page can be short, and `_links.next` is present whenever there may be more. When the
+run is running and has nothing to show yet, the answer may be held for a moment so that a signal
+arriving right then is not missed: it comes back as soon as one does, or empty if none arrived. The
+hold is the server's, and a request can neither lengthen it nor ask for it to be shorter. A run
+that is not running (stopped, failed, waiting for a source, still starting) is answered at once,
+because nothing is going to arrive.
+
+An empty answer is therefore not a reason to ask again immediately. To follow a run, keep a pause of
+your own between reads and start each one where the last ended (`sinceMs`, or the `cursor` of
+`_links.next`).
+
 ## Paper trading
 
 Start a run with a `paper` block and its hints are executed in simulation from its first tick, as a
@@ -1050,6 +1104,7 @@ backtest would execute them — fills, closed trades, equity and the same KPIs a
 "paper": {"initialFunding": 1000, "feeRate": 0.001, "percentAmountToLock": 20}
 ```
 
-Read it back with `GET /live/{runId}/paper` and `GET /live/{runId}/paper/equity`. Everything about it
+Read it back with `GET /live/{runId}/paper` and `GET /live/{runId}/paper/equity`, and the trades it closed, newest
+first and by instrument, with `GET /live/{runId}/trades`: those are kept with the run, unlike its signals. Everything about it
 — the configuration, one account per quote currency, the equity curve, `mix` output and gaps — is in
 **[Paper trading on live runs](live_paper.md)**.

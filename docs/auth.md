@@ -130,7 +130,7 @@ A key carries scopes: a map from a resource to the actions it may take on it, in
 
 | Operation | Scope |
 |---|---|
-| `GET /live`, `GET /live/{runId}`, `GET /strategy/{strategyId}/live`, `GET /live/{runId}/signals`, `GET /live/{runId}/paper`, `GET /live/{runId}/paper/equity`, `POST /live/token` | `live` : `read` |
+| `GET /live`, `GET /live/{runId}`, `GET /strategy/{strategyId}/live`, `GET /live/{runId}/signals`, `GET /live/{runId}/deliveries`, `GET /live/{runId}/trades`, `GET /live/{runId}/instruments`, `GET /live/{runId}/paper`, `GET /live/{runId}/paper/equity`, `POST /live/token` | `live` : `read` |
 | `PATCH /live/{runId}`, `PUT /live/{runId}/params` | `live` : `write` |
 | `POST /strategy/{strategyId}/live`, `DELETE /strategy/{strategyId}/live`, `POST /live/{runId}/commands`, `POST /live/{runId}/stream`, `DELETE /live/{runId}/stream` | `live` : `execute` |
 

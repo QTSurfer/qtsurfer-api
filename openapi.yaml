@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.79
+  version: 0.128.80
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -3644,7 +3644,17 @@ paths:
         state change, a promotion, a parameter update, a stop. A refresh of `stats` is not a change of
         the run and does not move `updatedAtMs`. A run that is public is reachable by others through
         `GET /live/public`, never through this route.
+
+        **Polling it costs nothing when nothing changed.** The answer carries an `ETag`. Send it back
+        in `If-None-Match` and the answer is `304` with no body for as long as the run reads the
+        same; any change to what this route answers gives a new tag.
       parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while the run reads the same.
+          schema:
+            type: string
         - name: runId
           in: path
           required: true
@@ -3677,6 +3687,17 @@ paths:
                 relay: false
                 startedAtMs: 1790790087954
                 updatedAtMs: 1790790092722
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
         '403':
           $ref: '#/components/responses/InsufficientScope'
         '404':
@@ -4170,10 +4191,28 @@ paths:
 
         **The available window moves.** Signals are kept for a limited span, and the oldest are
         continuously discarded as new ones arrive, so how far back you can read is not a fixed
-        number of hours: on a busy run it can be a good deal shorter. Every response carries
-        `availableSinceMs`, the oldest moment that can still be answered for. Asking for a
-        `sinceMs` older than that is not an error — you get everything from `availableSinceMs`
-        onwards, and that field tells you it happened.
+        number of hours: on a busy run it can be a good deal shorter. A response carries
+        `availableSinceMs`, the oldest moment that can still be answered for, as soon as anything is
+        retained (it is absent before that). Asking for a `sinceMs` older than that is not an error
+        — you get everything from `availableSinceMs` onwards, and that field tells you it happened.
+
+        **A read answers with what is there.** It does not wait until `limit` signals exist, so a
+        page can be short, and `_links.next` is present whenever there may be more.
+        When the run is running and has nothing to show yet, the answer may be held for a moment so
+        that a signal arriving right then is not missed: it comes back as soon as one does, or empty
+        if none arrived. That hold is the server's and a request cannot lengthen it. A run that is
+        not running (stopped, failed, waiting for a source, still starting) is answered at once.
+        An empty answer is not a reason to ask again immediately: keep a pause of your own between
+        reads when you follow a run.
+
+        **Newest first.** `order=desc` returns the newest signals first, and its `_links.next` goes
+        back in time: the next page holds the signals before the oldest of this one. It answers with
+        what is there, without holding. `sinceMs` is then how far back to go.
+
+        **Filters checked signal by signal.** `instrumentId` (the `instrument.id` a signal carries,
+        a pool's address) and `kind` are checked on each signal. When few of the signals read match,
+        a page can come back short, or empty, and still carry `_links.next`: follow it to keep
+        reading from where it stopped.
 
         **A cursor can expire, and on a busy run it expires quickly.** If the position a cursor
         points at has since been discarded, the next page answers `410` rather than silently
@@ -4196,7 +4235,7 @@ paths:
           schema:
             type: integer
             format: int64
-          description: Start from this moment (epoch ms). Omitted, or older than the available window, starts at `availableSinceMs`. Ignored when `cursor` is given.
+          description: Start from this moment (epoch ms). Omitted, or older than the available window, starts at `availableSinceMs`. With `order=desc`, the oldest moment to go back to. Ignored when `cursor` is given.
         - name: instrument
           in: query
           required: false
@@ -4214,6 +4253,29 @@ paths:
           schema:
             type: string
           description: Narrow to one or more signal types, comma-separated (`hint`, `info`, `marker`, `command`, `paper`, `system`). With no `type` the first five are returned and `system` is not. Combines with `instrument`.
+        - name: instrumentId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: |
+            Keep the signals of one or more instruments by their id (`instrument.id`: a pool's
+            address), comma-separated, matched exactly. For an instrument whose symbol is a short
+            form of its address, this is the way to ask for it. Not together with `instrument`.
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Keep the signals of one or more kinds (`kind`, such as `BUY` or `SELL`), comma-separated, matched exactly. Combines with `type`.
+        - name: order
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+          description: '`asc`, oldest first, or `desc`, newest first with `_links.next` going back in time. A cursor continues in the order it was given in.'
         - name: cursor
           in: query
           required: false
@@ -4226,7 +4288,7 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 100
+            maximum: 500
             default: 20
           description: Page size.
       responses:
@@ -4265,7 +4327,7 @@ paths:
                   next:
                     href: '/v1/live/6TzAPiPpsOWwBLdLBZCxwH/signals?cursor=eyJzZXEiOjQyfQ&limit=20'
         '400':
-          description: '`instrument`, `type`, `sinceMs`, `limit` or `cursor` is malformed.'
+          description: '`instrument`, `instrumentId`, `type`, `kind`, `order`, `sinceMs`, `limit` or `cursor` is malformed, `instrument` and `instrumentId` were both given, or the cursor belongs to the other `order`.'
           content:
             application/json:
               schema:
@@ -4280,6 +4342,224 @@ paths:
                 $ref: '#/components/schemas/ResponseError'
         '410':
           description: The cursor's position is no longer available — restart from the `availableSinceMs` named in the message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/{runId}/deliveries':
+    get:
+      operationId: listLiveRunDeliveries
+      summary: List what a run of yours received
+      description: |
+        Every notice due to this run, across every subscription and channel that feeds it, most recent first, with
+        what its delivery did and the `subscriptionId`, `channelId` and `channelName` it came through. Each delivery is
+        read as in `GET /signals/subscriptions/{subscriptionId}/deliveries`: the same statuses and reasons, and the
+        notice's `source` and `data` from `dueAtMs` on. Readable by the run's owner only, whatever its visibility.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Keep the deliveries in one or more statuses, comma-separated (`PENDING`, `ATTACHED`, `REFUSED`, `EXPIRED`, `SKIPPED`).
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: The cursor from a previous page's `_links.next.href`. Omit for the first page.
+          schema:
+            type: string
+            maxLength: 64
+        - name: limit
+          in: query
+          description: Page size. Larger values are capped, not rejected.
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+      responses:
+        '200':
+          description: A page of deliveries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignalDeliveryPage'
+              example:
+                deliveries:
+                  - noticeId: 2Hn8sKp4vQx7mRt1wYz6Ab
+                    runId: 5t5oAmQ4PD0lQRoCU58uE0
+                    subscriptionId: 7Qw2eRt5yUi8oPa1sDf4Gh
+                    channelId: 1Zx9cVb3nMq6wEr8tYu2Io
+                    channelName: Pump momentum
+                    source:
+                      venueType: dex
+                      exchange: solana
+                      segment: pumpfun
+                      instruments: ['6dj3sdaTj7gzgXWapj7WTtbBizzxfT4C5npTBvqppump']
+                    data:
+                      name: Example token
+                    receivedAtMs: 1758330000000
+                    dueAtMs: 1758330000000
+                    status: REFUSED
+                    reason: PLAN_LIMIT
+                    deliveredAtMs: 1758330000300
+        '400':
+          description: An invalid `status`, `cursor` or `limit`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run of yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/{runId}/instruments':
+    get:
+      operationId: listLiveRunInstruments
+      summary: List the instruments a run of yours reads or has read
+      description: |
+        One entry per instrument the run reads or has read, those it reads now first, then the most recent first. Each
+        brings together what is known of it: its `symbol`, the `name` a signal-channel notice gave it, its `source`, how
+        its latest attachment stands (`attachment`), when the oldest and the newest of its signals still retained were
+        produced (`firstSignalAtMs`, `lastSignalAtMs`; absent when none are) and, for a paper run, what was closed in it
+        (`paper`). The run's owner only.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: The cursor from a previous page's `_links.next.href`. Omit for the first page.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: A page of the run's instruments.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveInstrumentPage'
+              example:
+                instruments:
+                  - id: 6dj3sdaTj7gzgXWapj7WTtbBizzxfT4C5npTBvqppump
+                    symbol: 6dj3sdaT/SOL
+                    name: Example token
+                    source: {venueType: dex, exchange: solana, segment: pumpfun, type: kline}
+                    attachment: {attachmentId: 3p5YyWkq0vH2nJb7LrT9Zc, state: ATTACHED, createdAtMs: 1796149400000}
+                    firstSignalAtMs: 1796149474999
+                    lastSignalAtMs: 1796149728999
+                    paper: {trades: 3, wins: 1, pnl: -0.21}
+        '400':
+          description: An invalid `cursor` or `limit`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run of yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/{runId}/trades':
+    get:
+      operationId: listLiveRunTrades
+      summary: List the trades a paper run closed
+      description: |
+        The trades the run's paper trading closed, newest first, kept with the run: unlike its signals, they are not
+        discarded as time goes by. Each says its account, its instrument (`symbol`, and `id` for a pool, its address,
+        when the run's sources name it), when it was opened and closed and for how long it was held, what went in
+        and came out, the PnL and the gain as a percent of what went in. The positions still open are in
+        `GET /live/{runId}/paper`. Read by whoever may read the run's paper trading.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: instrument
+          in: query
+          description: Keep the trades of one or more symbols, comma-separated, matched exactly. Not together with `instrumentId`.
+          schema:
+            type: string
+        - name: instrumentId
+          in: query
+          description: Keep the trades of one or more instruments by their id (a pool's address), comma-separated.
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: The cursor from a previous page's `_links.next.href`. Omit for the first page.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 20
+      responses:
+        '200':
+          description: A page of closed trades.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveTradePage'
+              example:
+                trades:
+                  - tradeId: 9f0c2a7e5d4b3c1a8e6f2d0b9a7c5e3f
+                    account: SOL
+                    instrument:
+                      symbol: 6dj3sdaT/SOL
+                      id: 6dj3sdaTj7gzgXWapj7WTtbBizzxfT4C5npTBvqppump
+                    side: long
+                    openedAtMs: 1796149474999
+                    closedAtMs: 1796149728999
+                    heldMs: 254000
+                    enterAmount: 0.7392
+                    exitAmount: 0.3822
+                    pnl: -0.357
+                    gainPct: -48.3
+        '400':
+          description: An invalid `instrument`, `instrumentId`, `cursor` or `limit`, or `instrument` and `instrumentId` together.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run, or not one you may read.
           content:
             application/json:
               schema:
@@ -8996,6 +9276,26 @@ components:
           type: integer
           format: int64
           description: Epoch milliseconds, when the last change to this attachment takes effect.
+        transitions:
+          type: array
+          description: |
+            Every change of this attachment, oldest first: each new `state`, or the same state with a new `reason` or
+            `message`, and when it happened. So for a source the run let go you can tell since when it was read, and
+            read the `message` of an earlier refusal. An attachment made before this was kept has one entry, its state
+            at that time.
+          items:
+            type: object
+            required: [state, atMs]
+            properties:
+              state:
+                type: string
+              atMs:
+                type: integer
+                format: int64
+              reason:
+                type: string
+              message:
+                type: string
     StartLiveRequest:
       type: object
       properties:
@@ -9449,6 +9749,135 @@ components:
           type: integer
           format: int64
           description: Epoch milliseconds.
+        names:
+          type: object
+          description: The `name` that a signal-channel notice gave each instrument the run reads now, by instrument (for a pool, its address). Absent when none did.
+          additionalProperties:
+            type: string
+          example:
+            6dj3sdaTj7gzgXWapj7WTtbBizzxfT4C5npTBvqppump: Example token
+    LiveInstrument:
+      type: object
+      required: [id, source]
+      properties:
+        id:
+          type: string
+          description: The instrument as the run's source names it (for a pool, its address).
+        symbol:
+          type: string
+          description: Its symbol, as signals and trades carry it, when known.
+        name:
+          type: string
+          description: The `name` the notice that attached it gave it.
+        source:
+          type: object
+          properties:
+            venueType:
+              type: string
+            exchange:
+              type: string
+            segment:
+              type: string
+            type:
+              type: string
+        attachment:
+          type: object
+          description: Its latest attachment (see `LiveAttachment`, whose `transitions` say more).
+          properties:
+            attachmentId:
+              type: string
+            state:
+              type: string
+            reason:
+              type: string
+            message:
+              type: string
+            createdAtMs:
+              type: integer
+              format: int64
+            effectiveAtMs:
+              type: integer
+              format: int64
+        firstSignalAtMs:
+          type: integer
+          format: int64
+          description: When the oldest of its signals still retained was produced, in the stage the run is in.
+        lastSignalAtMs:
+          type: integer
+          format: int64
+          description: When the newest was produced.
+        paper:
+          type: object
+          description: What the run's paper trading closed in it.
+          properties:
+            trades:
+              type: integer
+            wins:
+              type: integer
+            pnl:
+              type: number
+    LiveInstrumentPage:
+      type: object
+      required: [instruments]
+      properties:
+        instruments:
+          type: array
+          items:
+            $ref: '#/components/schemas/LiveInstrument'
+        _links:
+          $ref: '#/components/schemas/PublicLiveListLinks'
+    LiveTrade:
+      type: object
+      required: [tradeId, account, instrument, side, closedAtMs, enterAmount, exitAmount, pnl]
+      description: A trade the run's paper trading closed.
+      properties:
+        tradeId:
+          type: string
+        account:
+          type: string
+          description: The paper account it belongs to (see `GET /live/{runId}/paper`).
+        instrument:
+          type: object
+          required: [symbol]
+          properties:
+            symbol:
+              type: string
+            id:
+              type: string
+              description: For a pool, its address, when the run's sources name it.
+        side:
+          type: string
+          description: '`long` or `short`.'
+        openedAtMs:
+          type: integer
+          format: int64
+        closedAtMs:
+          type: integer
+          format: int64
+        heldMs:
+          type: integer
+          format: int64
+        enterAmount:
+          type: number
+          description: What went in, in the account's currency.
+        exitAmount:
+          type: number
+          description: What came out, in the account's currency.
+        pnl:
+          type: number
+        gainPct:
+          type: number
+          description: '`pnl` as a percent of `enterAmount`.'
+    LiveTradePage:
+      type: object
+      required: [trades]
+      properties:
+        trades:
+          type: array
+          items:
+            $ref: '#/components/schemas/LiveTrade'
+        _links:
+          $ref: '#/components/schemas/PublicLiveListLinks'
     LiveListResponse:
       type: object
       required: [runs]
@@ -9512,7 +9941,7 @@ components:
         availableSinceMs:
           type: integer
           format: int64
-          description: The oldest moment this run's signals can still be read from. Absent when the run has produced nothing yet. It moves forward over time as older signals are discarded, so a `sinceMs` earlier than this is served from here instead.
+          description: The oldest moment this run's signals can still be read from. Absent while nothing is retained yet. It moves forward over time as older signals are discarded, so a `sinceMs` earlier than this is served from here instead.
         _links:
           $ref: '#/components/schemas/PublicLiveListLinks'
     LivePaper:
@@ -10347,6 +10776,15 @@ components:
         runId:
           type: string
           description: The run the delivery is for.
+        subscriptionId:
+          type: string
+          description: The subscription it came through. In `GET /live/{runId}/deliveries`.
+        channelId:
+          type: string
+          description: The channel it came from. In `GET /live/{runId}/deliveries`.
+        channelName:
+          type: string
+          description: That channel's name. In `GET /live/{runId}/deliveries`.
         source:
           description: The notice's instrument. Present from `dueAtMs` on.
           allOf:
