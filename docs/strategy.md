@@ -36,8 +36,8 @@ curl -X POST https://api.qtsurfer.net/v1/strategy \
   "language": "java",
   "declaredProperties": [
     {"name": "rsi.period", "description": "RSI period", "defaultValue": "14",
-     "reflected": true, "min": 2, "max": 50, "step": 1},
-    {"name": "enabled", "description": "Enabled", "reflected": true}
+     "reflected": true, "type": "int", "min": 2, "max": 50, "step": 1},
+    {"name": "enabled", "description": "Enabled", "reflected": true, "type": "boolean"}
   ],
   "requires": []
 }
@@ -117,7 +117,11 @@ appear here — a name absent from this list may still be valid.
 | `description` | human-readable label, as declared |
 | `defaultValue` | the declared default, as a string. **Absent, not `null`, when none was declared** |
 | `reflected` | `true` — a value is injected into the strategy's field; `false` — only available through the property map |
+| `type` | `int`, `long`, `double` (any number with a fraction), `boolean` or `string`: what a client needs to normalise a value, for the axis of a sweep. Absent for a property of any other type and for a strategy registered before this field existed |
 | `min`, `max`, `step` | suggested sweep/range bounds, if declared. **Advisory only, never validated** |
+
+The same list comes back in `GET /strategy/{strategyId}` (see [Getting a strategy](#getting-a-strategy)), so a strategy registered
+by API, or by another client, can be asked for its properties later without registering it again.
 
 Errors: `400` not valid — the message carries the diagnostics, nothing is
 registered · `429` too many compilations in flight, retry later.
@@ -192,6 +196,7 @@ survived the first event of a short synthetic run — a floor, not a guarantee. 
 | `language` | `qtscript` or `java` |
 | `compiledAt` | when the live compilation was produced |
 | `requiredSources` | market data the strategy needs (`Ticker`, `KLine`, `FundingRate`), read off the compiled class. **Absent is not "needs nothing"** — absent means the platform couldn't establish the answer without constructing the strategy (a `MultiSourceStrategy`, a class overriding `getMarketDataSource()`, or anything registered before this field existed). Re-registering the source fills it in |
+| `declaredProperties` | the [list `POST /strategy` answered with](#declaredproperties--declaredproperty), read off the latest compilation. **Absent is not "declares nothing"**: every strategy carries the engine's base properties, so the list is never empty, and absent means nothing was recorded for that compilation (one made before the list was kept). Registering the same source again gives the same `strategyId` and a compilation that has it |
 | `validatedAt` | when the verdict was recorded; absent until there is one |
 | `detail` | why validation failed, or why a queued check hasn't reported. Present on `failed`, and alongside `validationStalled` |
 | `notices` | what the run surfaced. An empty/absent list is **not** a clean bill of health when `dryRunIncomplete` is `true` |
@@ -208,6 +213,11 @@ survived the first event of a short synthetic run — a floor, not a guarantee. 
   "validation": "passed",
   "compiledAt": "2026-08-04T16:23:04Z",
   "requiredSources": ["Ticker"],
+  "declaredProperties": [
+    {"name": "rsi.period", "description": "RSI period", "defaultValue": "14",
+     "reflected": true, "type": "int", "min": 2, "max": 50, "step": 1},
+    {"name": "enabled", "description": "Enabled", "reflected": true, "type": "boolean"}
+  ],
   "validatedAt": "2026-08-04T16:24:11Z",
   "notices": [
     {"level": "WARN", "code": "indicator.bar-data-on-ticker-path",
@@ -227,7 +237,7 @@ verdict are stored durably, not cached.
 first. **Never a `404`** — an empty array if you have none.
 
 Each entry (`StrategySummary`) carries the same `compiledAt`/`requiredSources` provenance as
-`StrategyState`, but **not** validation state, so listing stays cheap regardless of how many
+`StrategyState`, but **not** validation state and not `declaredProperties`, so listing stays cheap regardless of how many
 strategies you have. Check a specific one's validation with `GET /strategy/{strategyId}`.
 
 `GET /strategies?includeDeleted=true` also lists the strategies you've deleted, each with the

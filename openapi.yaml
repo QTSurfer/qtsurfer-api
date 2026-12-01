@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.77
+  version: 0.128.78
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -7823,6 +7823,15 @@ components:
             Whether a value for this key is injected into the strategy's field (`true`) or only
             available through the property map (`false`).
           example: true
+        type:
+          type: string
+          enum: [int, long, double, boolean, string]
+          description: |
+            The type of the value, for a client that has to normalise one (the axis of a sweep): `int`,
+            `long`, `double` (any number with a fraction), `boolean` or `string`. Absent when the property
+            is of any other type, and for a strategy registered before this field existed: registering the
+            same source again fills it in.
+          example: int
         min:
           type: number
           format: double
@@ -7956,6 +7965,19 @@ components:
             type: string
             enum: [Ticker, KLine, FundingRate]
           example: [Ticker]
+        declaredProperties:
+          type: array
+          description: |
+            The property names a sweep or an execute param map accepts for this strategy: the list
+            `POST /strategy` answered with when it was registered, read off the latest compilation.
+            Best-effort, not exhaustive: see `DeclaredProperty`.
+
+            **Absent is not "declares nothing".** Every strategy carries the engine's base properties
+            (`amnt`, `enabled`, ...), so the list is never empty; absent means nothing was recorded for
+            that compilation (one made before the list was kept), and registering the same source again
+            gives the same `strategyId` and a compilation that has it. `GET /strategies` does not carry it.
+          items:
+            $ref: '#/components/schemas/DeclaredProperty'
         validatedAt:
           type: string
           format: date-time

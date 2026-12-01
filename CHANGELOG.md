@@ -7,6 +7,19 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.78] — 2026-12-01
+
+### Added
+
+- **`GET /strategy/{strategyId}` carries `declaredProperties`, and each one a `type`.** The list of the keys a sweep or an execute
+  param map accepts, which only `POST /strategy` gave, now comes back with the state of the strategy (`StrategyState`, so also in the
+  `200` of `POST /strategy/{strategyId}/validate`): a strategy registered by API, or by another client, can be asked for its properties
+  later. It is the same best-effort, not exhaustive list as in `POST /strategy`, read off the latest compilation, and it is absent when
+  nothing was recorded for it (a compilation made before the list was kept; registering the same source again fills it in). It is never
+  an empty list, because every strategy carries the engine's base properties. `GET /strategies` does not carry it. Each `DeclaredProperty`
+  has an optional `type`, one of `int`, `long`, `double`, `boolean` or `string`, absent for a property of any other type and for a
+  strategy registered before it existed. No route changes; both fields are additive.
+
 ## [0.128.77] — 2026-12-01
 
 ### Changed
