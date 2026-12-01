@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.78
+  version: 0.128.79
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -7823,6 +7823,19 @@ components:
             Whether a value for this key is injected into the strategy's field (`true`) or only
             available through the property map (`false`).
           example: true
+        builtIn:
+          type: boolean
+          description: |
+            `true` for one of the base properties the engine gives every strategy (`amnt`, `name`, `enabled`,
+            `multiEntry`, `lockPcnt`, `minPcnt`, `minGain`, `whitelist`, `blacklist`, `warmUpMs`), `false` for one
+            the strategy declares itself. Base properties are valid sweep and execute keys like any other, so the
+            list is not filtered: this lets a client show only what the strategy declared. A strategy that
+            declares a property under the name of a base one replaces it, and the entry is then the strategy's own
+            (`false`, with its description and default).
+
+            Absent for a strategy registered before this field existed, and then it says nothing about the origin
+            of the entry: registering the same source again gives the same `strategyId` and a compilation that has it.
+          example: false
         type:
           type: string
           enum: [int, long, double, boolean, string]

@@ -7,6 +7,18 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.79] — 2026-12-01
+
+### Added
+
+- **Each `DeclaredProperty` says whether it is built in (`builtIn`).** `true` for one of the base properties the engine gives every
+  strategy (`amnt`, `name`, `enabled`, `multiEntry`, `lockPcnt`, `minPcnt`, `minGain`, `whitelist`, `blacklist`, `warmUpMs`), `false` for
+  one the strategy declares itself, so a client that shows a strategy's parameters can tell its own from the predefined ones without a list
+  of names (which `reflected` does not give: `enabled` and `multiEntry` are reflected, `amnt` is not). A strategy that declares a property
+  under a base name replaces it, and the entry is then its own. The list is not filtered: the base properties are valid sweep keys. It is
+  in `POST /strategy`, `GET /strategy/{strategyId}` and the `200` of `POST /strategy/{strategyId}/validate`, and absent for a strategy
+  registered before it existed (registering the same source again fills it in). Additive; no route changes.
+
 ## [0.128.78] — 2026-12-01
 
 ### Added

@@ -36,8 +36,8 @@ curl -X POST https://api.qtsurfer.net/v1/strategy \
   "language": "java",
   "declaredProperties": [
     {"name": "rsi.period", "description": "RSI period", "defaultValue": "14",
-     "reflected": true, "type": "int", "min": 2, "max": 50, "step": 1},
-    {"name": "enabled", "description": "Enabled", "reflected": true, "type": "boolean"}
+     "reflected": true, "builtIn": false, "type": "int", "min": 2, "max": 50, "step": 1},
+    {"name": "enabled", "description": "Enabled", "reflected": true, "builtIn": true, "type": "boolean"}
   ],
   "requires": []
 }
@@ -117,6 +117,7 @@ appear here — a name absent from this list may still be valid.
 | `description` | human-readable label, as declared |
 | `defaultValue` | the declared default, as a string. **Absent, not `null`, when none was declared** |
 | `reflected` | `true` — a value is injected into the strategy's field; `false` — only available through the property map |
+| `builtIn` | `true` — one of the base properties the engine gives every strategy (`amnt`, `name`, `enabled`, `multiEntry`, `lockPcnt`, `minPcnt`, `minGain`, `whitelist`, `blacklist`, `warmUpMs`); `false` — one the strategy declares. The base ones are valid sweep keys, so the list is not filtered: this is how a client shows only what the strategy declared. A strategy that declares a property under a base name replaces it (`false`). Absent for a strategy registered before this field existed: it says nothing about the origin, and registering the same source again fills it in |
 | `type` | `int`, `long`, `double` (any number with a fraction), `boolean` or `string`: what a client needs to normalise a value, for the axis of a sweep. Absent for a property of any other type and for a strategy registered before this field existed |
 | `min`, `max`, `step` | suggested sweep/range bounds, if declared. **Advisory only, never validated** |
 
@@ -215,8 +216,8 @@ survived the first event of a short synthetic run — a floor, not a guarantee. 
   "requiredSources": ["Ticker"],
   "declaredProperties": [
     {"name": "rsi.period", "description": "RSI period", "defaultValue": "14",
-     "reflected": true, "type": "int", "min": 2, "max": 50, "step": 1},
-    {"name": "enabled", "description": "Enabled", "reflected": true, "type": "boolean"}
+     "reflected": true, "builtIn": false, "type": "int", "min": 2, "max": 50, "step": 1},
+    {"name": "enabled", "description": "Enabled", "reflected": true, "builtIn": true, "type": "boolean"}
   ],
   "validatedAt": "2026-08-04T16:24:11Z",
   "notices": [
