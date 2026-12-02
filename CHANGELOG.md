@@ -7,6 +7,25 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.83] — 2026-12-02
+
+### Added
+
+- `GET /live/{runId}/paper/summary`: a paper run's `accountMode` and one total per quote currency (`LivePaperTotal`), the same shape for a shared account and for one account per instrument. Amounts of one currency are added, never across currencies; ratios that do not add are given only for one shared account.
+- `GET /live/{runId}/paper/instruments`: every instrument of a paper run in one list for both account modes, with `returnPct` and `returnBasis`, sorted (`sort`, `order`), filtered (`currency`, `instrument`, `open`, `minTrades`) and paged.
+- `windows` on both: each total and item carries `pnl`, its realised PnL, trades and total PnL over each window, counted back from the run's `asOfMs`.
+- `GET /live/{runId}/paper/pnl`: realised PnL, closed trades, wins and losses per hour or day, and the total PnL at each interval's end.
+- `instruments=a,b,c` on `GET /live/{runId}/paper/equity`: several instruments' curves in one read (`LivePaperEquityCurves`).
+- `GET /live/paper/summary`: the totals of your paper runs, grouped by run, strategy or instrument, filtered and paged.
+- `paper` on each run of `GET /live` (`LiveRunPaperFigure`), for an account per instrument too.
+- `partial: true` on a total whose accounts do not all have a value now.
+- An `ETag`, and `304` to `If-None-Match`, on every paper read.
+- `maxLiveInstrumentsPerRun` in `GET /account`.
+
+### Changed
+
+- An open position is valued as it stands at its instrument's price in the account's latest mark; before, it had no value whenever it had changed since that mark.
+
 ## [0.128.82] — 2026-12-02
 
 ### Added

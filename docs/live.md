@@ -437,6 +437,9 @@ let go had been read, or what an earlier refusal said.
 answer is `304` with no body. A page that follows a run reads it as often as it likes for almost nothing. In `GET /live`,
 each run carries `names`: what the notices that attached its instruments called them, by instrument, so a list can show a
 pool's name rather than its address.
+A paper run also carries `paper`: its account mode and the first of its totals (`totalPnl`, `totalPnlPct`,
+`realisedPnlPct`, `asOfMs`, or `partial: true` while a position has no value), so a list shows a figure for every paper run
+without reading each one. See [Paper trading](live_paper.md#totals-get-liverunidpapersummary).
 
 `GET /live/{runId}/instruments` puts it together per instrument: one entry for each instrument the run reads or has
 read, those it reads now first, with its `symbol`, its `name`, its `source`, its latest `attachment`, when the oldest and

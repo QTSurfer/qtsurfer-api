@@ -168,7 +168,7 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
 | `totalPnl` | `realisedPnl` plus `unrealisedPnl`; absent when `unrealisedPnl` is. When `equityKind` is `mark` and it is present, it is `equity` minus `initialFunding`. |
 | `trades` | Closed trades. |
 | `gaps` | Times open positions were lost because the run was restarted with them open (see [Gaps](#gaps)). |
-| `openPositions` | What is held now: `base` in the base asset, `cost` in the account's currency. When the last mark valued the position as it stands now it also says `markPrice` (the price it was valued at), `markedAtMs` (when) and `unrealisedPnl` (`base` times `markPrice`, minus `cost`). A position opened or changed since the last mark, at most about a minute ago, has none of those three yet. |
+| `openPositions` | What is held now: `base` in the base asset, `cost` in the account's currency. It is valued as it stands at its instrument's price in the account's latest mark: `markPrice` (that price), `markedAtMs` (when) and `unrealisedPnl` (`base` times `markPrice`, minus `cost`). Only a position whose instrument was not in that mark (opened since) has none of those three, until the next one. |
 | `kpi` | The same KPIs a backtest reports, over the trades closed so far; absent until the first one. |
 
 The KPIs use the backtest's units: `winRate` and `cagr` are ratios (`0.15` = 15%);
@@ -220,7 +220,7 @@ account:
 | `trades`, `wins`, `losses` | Its closed trades. A trade wins if its PnL is above zero, so a trade with a PnL of exactly zero is a loss. |
 | `realisedPnl` | Sum of the PnL of its closed trades, in the account's currency. The `realisedPnl` of the instruments add up to the account's. |
 | `contributionPct` | `realisedPnl` as a percent of the account's `initialFunding` (0–100 scale), so the contributions of the instruments add up to the account's realised return. |
-| `openPosition` | What it holds now (`base` in the base asset, `cost` in the account's currency); absent when it holds nothing. With the same `markPrice`, `markedAtMs` and `unrealisedPnl` as an entry of the account's `openPositions`, when the last mark is of the position as it stands. An instrument that holds a position but has not closed a trade yet is listed, without a `kpi`. |
+| `openPosition` | What it holds now (`base` in the base asset, `cost` in the account's currency); absent when it holds nothing. With the same `markPrice`, `markedAtMs` and `unrealisedPnl` as its entry in the account's `openPositions`. An instrument that holds a position but has not closed a trade yet is listed, without a `kpi`. |
 | `unrealisedPnl` | What its open position is worth over its cost, as of the last mark; `0` when it holds nothing. Absent while its position has no current mark. Added over the instruments it is the account's `unrealisedPnl`, the part of `equity` (at a mark) that is not capital or realised. |
 | `totalPnl` | `realisedPnl` plus `unrealisedPnl`; absent when `unrealisedPnl` is. |
 | `kpi` | The KPIs of that instrument's closed trades alone, with the account's `initialFunding` as the capital, so its `pnlTotalPercent` equals its `contributionPct`. Same units as the account's; absent until its first closed trade. |
@@ -270,6 +270,87 @@ Each account has its own `initialFunding` and its own KPIs, computed over its tr
 with what it realised, so here they are the instrument's own. Read
 `GET /live/{runId}/paper/equity?instrument=ETH/USDT` for the curve of one of them (see [The equity
 curve](#the-equity-curve)).
+
+## Totals: `GET /live/{runId}/paper/summary`
+
+One total per quote currency, the same shape whether the run has a shared account or one account per
+instrument, so a client never has to know which. Amounts of the accounts of one currency are added;
+amounts of different currencies never are.
+
+```
+GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/summary?windows=24h
+
+200
+{
+  "runId": "6TzAPiPpsOWwBLdLBZCxwH",
+  "stage": "SANDBOX",
+  "accountMode": "currency",
+  "totals": [{
+    "currency": "USDT", "accounts": 1, "capitalAllocated": 1000.0,
+    "equity": 1000.44, "realisedPnl": -0.41, "unrealisedPnl": 0.85, "totalPnl": 0.44,
+    "realisedPnlPct": -0.041, "totalPnlPct": 0.044,
+    "trades": 1, "wins": 0, "losses": 1, "winRate": 0.0,
+    "openPositions": 1, "openCost": 160.0, "asOfMs": 1758330120000,
+    "equityKind": "mark", "equityAtMs": 1758330120000, "kpi": {"totalTrades": 1, "winCount": 0, "lossCount": 1},
+    "pnl": {"24h": {"fromMs": 1758243720000, "realisedPnl": -0.41, "trades": 1, "totalPnl": 0.44}}
+  }]
+}
+```
+
+| field | meaning |
+|---|---|
+| `accountMode` | `currency` (one shared account per quote currency) or `instrument` (one account per instrument). |
+| `accounts` | How many accounts the total adds up. |
+| `capitalAllocated` | Their `initialFunding` added. |
+| `equity`, `realisedPnl`, `trades`, `wins`, `losses` | Added over the accounts. |
+| `unrealisedPnl`, `totalPnl` | Added over the accounts; absent while any of them has no value, and then the total says `partial: true`. |
+| `realisedPnlPct`, `totalPnlPct` | `realisedPnl` and `totalPnl` as a percent of `capitalAllocated` (0–100 scale). |
+| `winRate` | `wins` over `wins` plus `losses`, a ratio. |
+| `openPositions`, `openCost` | The positions held now and what they cost. |
+| `asOfMs` | Market time of the latest trade or mark of the accounts. |
+| `kpi`, `equityKind`, `equityAtMs` | Only when the total is one shared account: that account's own. Ratios such as Sharpe, Sortino, CAGR or drawdown do not add up, so a total of several accounts has none. |
+
+**Over a window.** `windows` (any of `1h`, `4h`, `24h`, `7d`, `30d`, comma separated) gives each total
+`pnl`, one entry per window, counted back from the run's `asOfMs` (market time, not the clock):
+`realisedPnl` and `trades` of the trades closed in it, and `totalPnl`, the total PnL now minus the total
+PnL at `fromMs`. At `fromMs` an account counts its equity then minus its funding, or nothing gained if it
+had not started, so a window longer than the run gives the run's `totalPnl`. No `totalPnl` while there is
+no value now.
+
+## One list of instruments: `GET /live/{runId}/paper/instruments`
+
+Every instrument of the run, one item each, the same shape for both account modes, sorted and paged by
+the server.
+
+```
+GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/instruments?sort=totalPnl&limit=1
+
+200
+{
+  "accountMode": "currency",
+  "instruments": [{
+    "instrument": "BTC/USDT", "currency": "USDT", "account": "shared",
+    "trades": 3, "wins": 2, "losses": 1, "winRate": 0.6667,
+    "realisedPnl": 12.0, "unrealisedPnl": 0.0, "totalPnl": 12.0,
+    "returnPct": 1.2, "returnBasis": "account",
+    "kpi": {"totalTrades": 3, "winCount": 2, "lossCount": 1}, "asOfMs": 1758330120000
+  }],
+  "_links": {"next": {"href": "/v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/instruments?limit=1&cursor=1&sort=totalPnl&order=desc"}}
+}
+```
+
+| field | meaning |
+|---|---|
+| `account` | `shared` (an instrument of a shared account) or `isolated` (an account of its own). |
+| `trades`, `wins`, `losses`, `winRate`, `realisedPnl`, `unrealisedPnl`, `totalPnl`, `openPosition`, `kpi` | As in [Per instrument](#per-instrument) and [An account per instrument](#an-account-per-instrument). |
+| `returnPct` | Its realised PnL as a percent (0–100 scale) of `returnBasis`: `account`, the shared account's `initialFunding` (its `contributionPct`), or `own`, its own account's. |
+| `asOfMs` | Market time of the latest trade or mark of its account. |
+
+`sort` is one of `totalPnl` (the default), `realisedPnl`, `returnPct`, `trades` or `winRate`, and items
+without that figure come last; `order` is `desc` (the default) or `asc`. Filters: `currency`,
+`instrument=a,b`, `open=true` (only those holding a position) and `minTrades`. `limit` and
+`_links.next` page it. `windows` gives each item `pnl` as for a total; for an instrument of a shared
+account its `totalPnl` adds the change of its open position's value over the window, as marked then.
 
 ## The equity curve
 
@@ -495,6 +576,78 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/equity?instrument=ETH/USDT&measure=tot
 
 The first two points are closed trades (−1.0, then −2.0 more); the position opened at 01:00:25 is worth
 −0.4 at the 01:01:00 mark (−3.0 − 0.4) and +0.85 at the 01:02:00 mark (−3.0 + 0.85).
+
+### Several curves in one read
+
+`instruments=a,b,c` answers the curves of several instruments in one request, in the order asked, each
+as `instrument` alone would give it, in `curves`; `measure`, `sinceMs` and the shape options apply to all
+of them. It is how a table draws a small curve for each of its rows. It is not paged: `limit` or
+`cursor`, or `instrument` with `instruments`, is a `400`, and so are more curves, or more points
+together, than one request reads (ask for fewer, or narrow with `sinceMs`).
+
+```
+GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/equity?instruments=BTC/USDT,ETH/USDT&measure=totalPnl&resample=50
+
+200
+{
+  "curves": [
+    {"currency": "USDT", "instrument": "BTC/USDT", "measure": "totalPnl", "points": [...], "gaps": [], "meta": {...}},
+    {"currency": "USDT", "instrument": "ETH/USDT", "measure": "totalPnl", "points": [...], "gaps": [], "meta": {...}}
+  ]
+}
+```
+
+## PnL per interval: `GET /live/{runId}/paper/pnl`
+
+What was realised in each hour or day, and the total PnL at its end, without differencing the points of
+a curve.
+
+```
+GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/pnl?interval=1h&sinceMs=1758326400000
+
+200
+{
+  "interval": "1h", "currency": "USDT", "asOfMs": 1758330120000,
+  "buckets": [
+    {"fromMs": 1758326400000, "realisedPnl": 0.0, "closedTrades": 0, "wins": 0, "losses": 0, "totalPnlAtEnd": 0.0},
+    {"fromMs": 1758330000000, "realisedPnl": -0.41, "closedTrades": 1, "wins": 0, "losses": 1, "totalPnlAtEnd": 0.44}
+  ]
+}
+```
+
+- `interval` is `1h` or `1d`; intervals are aligned to UTC and run from `sinceMs` to `untilMs` (by
+  default just after the run's latest point). Without `sinceMs` it starts at a recent interval, never
+  before the run's first point. A read of more intervals than one request holds is a `400`: narrow it,
+  or use `1d`.
+- `currency` chooses the account and `instrument` one instrument of a shared account. In a run with an
+  account per instrument, `instrument` chooses that account, and `currency` alone adds up the accounts
+  of that currency.
+- `realisedPnl`, `closedTrades`, `wins` and `losses` are those of the trades closed in the interval, so
+  the `realisedPnl` of the intervals adds up to the account's. `totalPnlAtEnd` is the total PnL at the
+  interval's end, with open positions as they were marked then.
+
+## Across your runs: `GET /live/paper/summary`
+
+The totals of your paper runs, grouped as asked, per quote currency, with the rules of a run's
+[totals](#totals-get-liverunidpapersummary): never across currencies, ratios that do not add left out,
+and `partial: true` when a value is missing.
+
+| `groupBy` | answer |
+|---|---|
+| `run` (default) | `groups`: `runId`, `strategyId`, `name`, `state`, `accountMode`, `totals`, one per run. |
+| `strategy` | `groups`: `strategyId`, `runs`, `totals`, the accounts of a strategy's runs added. |
+| `instrument` | `instruments`: `currency`, `instrument`, `runs`, `trades`, `wins`, `losses`, `winRate`, `realisedPnl`, `unrealisedPnl`, `totalPnl`, an instrument added across runs. It reads the trades of every run, so it takes fewer runs per request: more is a `400` asking to narrow it. |
+
+Filters: `runId=a,b`, `strategyId`, `state`, `sinceMs` (runs started at or after it) and `currency`.
+`limit` and `_links.next` page it. A run that has not opened a paper account yet is not listed. Each run
+of `GET /live` also carries `paper`, the first of its totals.
+
+## Reading again for what changed
+
+Every paper read (`/paper`, `/paper/equity`, `/paper/summary`, `/paper/instruments`, `/paper/pnl` and
+`GET /live/paper/summary`) carries an `ETag`. Send it back in `If-None-Match` and the answer is `304`
+with no body while nothing changed, so a page can poll it cheaply. A stopped run's paper is kept for as
+long as the run exists, and every one of these reads keeps answering for it.
 
 ## Output: `separate` or `mix`
 

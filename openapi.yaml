@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.82
+  version: 0.128.83
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -3628,6 +3628,132 @@ paths:
                 $ref: '#/components/schemas/ResponseError'
       tags:
         - Live Execution
+  '/live/paper/summary':
+    get:
+      operationId: getLivePaperRunsSummary
+      summary: Read the totals of your paper runs
+      description: |
+        Your paper runs' totals per quote currency, grouped by `run` (the default), `strategy` (the
+        accounts of a strategy's runs added) or `instrument` (an instrument added across runs), with
+        the rules of `GET /live/{runId}/paper/summary`: never across currencies, ratios that do not
+        add left out, `partial: true` when a value is missing. `groupBy=instrument` reads every
+        run's trades, so it takes fewer runs per request: more is a `400` asking to narrow it with
+        the filters.
+
+        Filters: `runId`, `strategyId`, `state`, `sinceMs` (runs started at or after it) and
+        `currency`. A run that has not opened a paper account yet is not listed. Paged with `limit`
+        and `_links.next`. The answer carries an `ETag`; sent back in `If-None-Match` it gets `304`
+        while nothing changed.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
+        - name: groupBy
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [run, strategy, instrument]
+            default: run
+        - name: runId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: One or more run ids, comma separated.
+        - name: strategyId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            example: RUNNING
+        - name: sinceMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Only runs started at or after this time (epoch ms).
+        - name: currency
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+          description: Page size, in groups (at most 50) or, with `groupBy=instrument`, in items (at most 500).
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivePaperRunsSummary'
+              example:
+                groupBy: run
+                groups:
+                  - runId: 6TzAPiPpsOWwBLdLBZCxwH
+                    strategyId: 0dyfzg599rfwngikrosiw2
+                    name: EMA cross
+                    state: RUNNING
+                    accountMode: currency
+                    totals:
+                      - currency: USDT
+                        accounts: 1
+                        capitalAllocated: 1000
+                        equity: 1000.44
+                        realisedPnl: -0.41
+                        unrealisedPnl: 0.85
+                        totalPnl: 0.44
+                        trades: 1
+                        wins: 0
+                        losses: 1
+                        openPositions: 1
+                        openCost: 160
+                        asOfMs: 1758330120000
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '400':
+          description: >-
+            `groupBy`, `limit`, `cursor` or `sinceMs` is not valid, or `groupBy=instrument` matches more runs than one request reads (narrow it with the filters).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
   '/live/{runId}':
     get:
       operationId: getLiveRun
@@ -4587,10 +4713,11 @@ paths:
         carries the `instrument` it is, with its own `initialFunding`, and none carries
         `instruments`. The accounts of such a run are never added together either.
 
-        A position also says what it is worth. When the last mark valued it as it stands now, its
-        entry in `openPositions` carries `markPrice` (the price it was valued at), `markedAtMs`
-        (when) and `unrealisedPnl` (`base` times `markPrice`, minus `cost`). A position opened or
-        changed since the last mark has none of the three yet.
+        A position also says what it is worth: it is valued as it stands at its instrument's price
+        in the account's latest mark, and its entry in `openPositions` carries `markPrice` (that
+        price), `markedAtMs` (when) and `unrealisedPnl` (`base` times `markPrice`, minus `cost`).
+        Only a position whose instrument was not in that mark (opened since) has none of the three,
+        until the next one.
         The account says it for all its positions together: `unrealisedPnl` (their sum, `0` when it
         holds nothing) and `totalPnl` (with its `realisedPnl`); both are absent while any of its
         positions has no current mark.
@@ -4602,9 +4729,19 @@ paths:
         KPIs. It is exact for what was realised, and it is not how the instrument would have done
         on its own: its entries depended on what the others had locked from the same account.
 
+        Polling it costs nothing when nothing changed: the answer carries an `ETag`, and sent back in
+        `If-None-Match` it gets `304` with no body. A stopped run's paper keeps being answered for as
+        long as the run exists.
+
         Readable by the run's owner, and by anyone if the run is `public` and has reached the `live`
         stage. A run started without a `paper` block answers `404`.
       parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
         - name: runId
           in: path
           required: true
@@ -4685,6 +4822,17 @@ paths:
                         contributionPct: -0.4
                         unrealisedPnl: 0
                         totalPnl: -4
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
         '403':
           $ref: '#/components/responses/InsufficientScope'
         '404':
@@ -4751,9 +4899,24 @@ paths:
         each mark while a position is open. The answer says `measure: totalPnl`. `measure` is only
         for an instrument's curve: an account's is `equity` and already includes its marks.
 
+        `instruments=a,b,c` answers several instruments' curves in one request, in the order asked,
+        each as `instrument` alone would give it, in `curves` (`LivePaperEquityCurves`): `measure`,
+        `sinceMs` and the shape options apply to all of them. It is not paged; `limit`, `cursor` or
+        `instrument` with it is a `400`, and so are more curves, or more points together, than one
+        request reads.
+
+        The answer carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing
+        changed.
+
         Readable by the run's owner, and by anyone if the run is `public` and has reached the `live`
         stage.
       parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
         - name: runId
           in: path
           required: true
@@ -4767,6 +4930,15 @@ paths:
           description: >-
             One account's quote currency, e.g. `USDT`. May be left out when the run has a single
             account, or none yet, or when `instrument` is given.
+        - name: instruments
+          in: query
+          required: false
+          schema:
+            type: string
+            example: BTC/USDT,ETH/USDT
+          description: >-
+            Several instruments, comma separated: answers their curves together in `curves`, each as
+            `instrument` would. Not with `instrument`, `limit` or `cursor`.
         - name: instrument
           in: query
           required: false
@@ -4850,7 +5022,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LivePaperEquityCurve'
+                oneOf:
+                  - $ref: '#/components/schemas/LivePaperEquityCurve'
+                  - $ref: '#/components/schemas/LivePaperEquityCurves'
               example:
                 currency: USDT
                 measure: equity
@@ -4868,12 +5042,384 @@ paths:
                   resampled: false
                   differential: false
                   outMode: ARRAY
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
         '400':
           description: >-
             `sinceMs`, `limit` or `cursor` is malformed, `resample` is combined with `limit` or
             `cursor`, the run has several accounts and `currency` is missing, `instrument` is not
             `BASE/QUOTE` or `currency` is another account than the instrument's, or the curve is
             too long to be read in one request (narrow it with `sinceMs`, or page it).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run, not one you may read, or a run without paper trading.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/{runId}/paper/summary':
+    get:
+      operationId: getLiveRunPaperSummary
+      summary: Read a paper run's totals per currency
+      description: |
+        The run's `accountMode` and one total per quote currency, the same shape for a shared
+        account (`currency`) and for one account per instrument (`instrument`). Amounts of the
+        accounts of one currency are added, those of different currencies never are. Ratios that do
+        not add (Sharpe, Sortino, CAGR, drawdown) are given only when the total is one shared
+        account, with its `equityKind` and `equityAtMs`. A total whose accounts do not all have a
+        value now has no `unrealisedPnl` nor `totalPnl` and says `partial: true`.
+
+        `windows` gives each total its PnL over each window (`pnl`): what was realised in it, and the
+        total PnL now minus at its start.
+
+        The answer carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing
+        changed. Readable as `GET /live/{runId}/paper` is.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: windows
+          in: query
+          required: false
+          schema:
+            type: string
+            example: 1h,24h
+          description: >-
+            Any of `1h`, `4h`, `24h`, `7d`, `30d`, comma separated: each total or item carries `pnl`,
+            its PnL over each window, counted back from the run's `asOfMs`.
+      responses:
+        '200':
+          description: The totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivePaperSummary'
+              example:
+                runId: 6TzAPiPpsOWwBLdLBZCxwH
+                stage: SANDBOX
+                accountMode: currency
+                totals:
+                  - currency: USDT
+                    accounts: 1
+                    capitalAllocated: 1000
+                    equity: 1000.44
+                    realisedPnl: -0.41
+                    unrealisedPnl: 0.85
+                    totalPnl: 0.44
+                    realisedPnlPct: -0.041
+                    totalPnlPct: 0.044
+                    trades: 1
+                    wins: 0
+                    losses: 1
+                    winRate: 0
+                    openPositions: 1
+                    openCost: 160
+                    asOfMs: 1758330120000
+                    pnl:
+                      24h:
+                        fromMs: 1758243720000
+                        realisedPnl: -0.41
+                        trades: 1
+                        totalPnl: 0.44
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '400':
+          description: >-
+            `windows` names a window that is not one of the list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run, not one you may read, or a run without paper trading.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/{runId}/paper/instruments':
+    get:
+      operationId: getLiveRunPaperInstruments
+      summary: List a paper run's instruments
+      description: |
+        Every instrument of the run, one item each, the same shape for a shared account and for one
+        account per instrument (`account` says which), sorted, filtered and paged by the server.
+        `returnPct` is the realised PnL as a percent of `returnBasis`: the shared account's
+        funding (`account`) or the instrument's own account's (`own`). Items without the figure
+        sorted on come last.
+
+        `windows` gives each item its PnL over each window (`pnl`); for an instrument of a shared
+        account its `totalPnl` adds the change of its open position's value over the window, as
+        marked at its start.
+
+        The answer carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing
+        changed. Readable as `GET /live/{runId}/paper` is.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [totalPnl, realisedPnl, returnPct, trades, winRate]
+            default: totalPnl
+        - name: order
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [desc, asc]
+            default: desc
+        - name: currency
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: instrument
+          in: query
+          required: false
+          schema:
+            type: string
+            example: BTC/USDT,ETH/USDT
+          description: One or more instruments, comma separated.
+        - name: open
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: '`true`: only the instruments holding a position.'
+        - name: minTrades
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+        - name: windows
+          in: query
+          required: false
+          schema:
+            type: string
+            example: 1h,24h
+          description: >-
+            Any of `1h`, `4h`, `24h`, `7d`, `30d`, comma separated: each total or item carries `pnl`,
+            its PnL over each window, counted back from the run's `asOfMs`.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+          description: Page size.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Continue from a previous page's `_links.next`.
+      responses:
+        '200':
+          description: One page of instruments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivePaperInstrumentList'
+              example:
+                accountMode: currency
+                instruments:
+                  - instrument: BTC/USDT
+                    currency: USDT
+                    account: shared
+                    trades: 3
+                    wins: 2
+                    losses: 1
+                    winRate: 0.6667
+                    realisedPnl: 12
+                    unrealisedPnl: 0
+                    totalPnl: 12
+                    returnPct: 1.2
+                    returnBasis: account
+                    asOfMs: 1758330120000
+                _links:
+                  next:
+                    href: /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/instruments?limit=1&cursor=1&sort=totalPnl&order=desc
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '400':
+          description: >-
+            `sort`, `order`, `open`, `minTrades`, `limit`, `cursor` or `windows` is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run, not one you may read, or a run without paper trading.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/{runId}/paper/pnl':
+    get:
+      operationId: getLiveRunPaperPnl
+      summary: Read a paper run's PnL per interval
+      description: |
+        What was realised in each interval (`realisedPnl`, `closedTrades`, `wins`, `losses`: the
+        trades closed in it, so the intervals add up to the realised PnL) and the total PnL at its
+        end (`totalPnlAtEnd`, open positions as they were marked then). Intervals are an hour or a
+        day, aligned to UTC, from `sinceMs` to `untilMs` (by default just after the run's latest
+        point); without `sinceMs` the read starts at a recent interval, never before the run's first
+        point. A read of more intervals than one request holds is a `400`.
+
+        `currency` chooses the account and `instrument` one instrument of a shared account. In a run
+        with one account per instrument, `instrument` chooses that account and `currency` alone adds
+        up the accounts of that currency; several currencies are never added.
+
+        The answer carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing
+        changed. Readable as `GET /live/{runId}/paper` is.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: interval
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [1h, 1d]
+            default: 1h
+        - name: sinceMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Start of the first interval (epoch ms), aligned down to the interval.
+        - name: untilMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: End of the last interval (epoch ms), exclusive.
+        - name: currency
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: instrument
+          in: query
+          required: false
+          schema:
+            type: string
+            example: BTC/USDT
+      responses:
+        '200':
+          description: The intervals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivePaperPnl'
+              example:
+                interval: 1h
+                currency: USDT
+                asOfMs: 1758330120000
+                buckets:
+                  - fromMs: 1758330000000
+                    realisedPnl: -0.41
+                    closedTrades: 1
+                    wins: 0
+                    losses: 1
+                    totalPnlAtEnd: 0.44
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '400':
+          description: >-
+            `interval`, `sinceMs` or `untilMs` is not valid, `sinceMs` is not before `untilMs`, the read has more intervals than one request holds, the run has accounts in several currencies and `currency` is missing, or `instrument` is not `BASE/QUOTE`.
           content:
             application/json:
               schema:
@@ -6543,6 +7089,12 @@ components:
             resource type, since they all compete for the same underlying storage. See `GET
             /account/usage`'s `storageBytesUsed` for your current usage against this number.
           example: 104857600
+        maxLiveInstrumentsPerRun:
+          type: integer
+          description: >-
+            Maximum number of instruments one live run may read at once on your plan. Starting or
+            attaching past it is refused, with a message that names the number. Absent when your
+            plan sets no cap.
         _links:
           $ref: '#/components/schemas/AccountLinks'
     AccountLinks:
@@ -9745,6 +10297,8 @@ components:
             type: string
           example:
             6dj3sdaTj7gzgXWapj7WTtbBizzxfT4C5npTBvqppump: Example token
+        paper:
+          $ref: '#/components/schemas/LiveRunPaperFigure'
     LiveAttachmentTransition:
       type: object
       required: [state, atMs]
@@ -10233,6 +10787,334 @@ components:
                     href:
                       type: string
                       description: The next page; follow it as given, the cursor is opaque.
+    LivePaperEquityCurves:
+      type: object
+      required: [curves]
+      description: Several instruments' curves read together, in the order asked.
+      properties:
+        curves:
+          type: array
+          items:
+            $ref: '#/components/schemas/LivePaperEquityCurve'
+    LivePaperWindow:
+      type: object
+      required: [fromMs, realisedPnl, trades]
+      description: PnL over one window, counted back from the run's `asOfMs`.
+      properties:
+        fromMs:
+          type: integer
+          format: int64
+          description: Start of the window (market time, epoch ms).
+        realisedPnl:
+          type: number
+          format: double
+          description: Realised PnL of the trades closed in the window.
+        trades:
+          type: integer
+          format: int64
+          description: Trades closed in the window.
+        totalPnl:
+          type: number
+          format: double
+          description: >-
+            The total PnL now minus the total PnL at `fromMs` (an account's equity then minus its
+            funding, nothing gained if it had not started; an instrument's realised PnL plus the
+            change of its open position's value, as marked then). Absent while there is no value now.
+    LivePaperWindows:
+      type: object
+      description: One entry per window asked for with `windows`, by window.
+      additionalProperties:
+        $ref: '#/components/schemas/LivePaperWindow'
+    LivePaperTotal:
+      type: object
+      required: [currency, accounts, capitalAllocated, equity, realisedPnl, trades, wins, losses, openPositions, openCost]
+      description: >-
+        One quote currency's total over the accounts it adds up. Amounts are added; ratios that do
+        not add are given only for one shared account (`kpi`).
+      properties:
+        currency:
+          type: string
+        accounts:
+          type: integer
+        capitalAllocated:
+          type: number
+          format: double
+          description: The accounts' `initialFunding` added.
+        equity:
+          type: number
+          format: double
+        realisedPnl:
+          type: number
+          format: double
+        unrealisedPnl:
+          type: number
+          format: double
+          description: Absent while any account has no value.
+        totalPnl:
+          type: number
+          format: double
+          description: Absent while any account has no value.
+        partial:
+          type: boolean
+          description: '`true` when `unrealisedPnl` and `totalPnl` are absent because an account has no value now.'
+        realisedPnlPct:
+          type: number
+          format: double
+          description: '`realisedPnl` as a percent of `capitalAllocated` (0–100 scale).'
+        totalPnlPct:
+          type: number
+          format: double
+          description: '`totalPnl` as a percent of `capitalAllocated` (0–100 scale).'
+        trades:
+          type: integer
+          format: int64
+        wins:
+          type: integer
+          format: int64
+        losses:
+          type: integer
+          format: int64
+        winRate:
+          type: number
+          format: double
+          description: '`wins` over `wins` plus `losses`, a ratio.'
+        openPositions:
+          type: integer
+          format: int64
+        openCost:
+          type: number
+          format: double
+        asOfMs:
+          type: integer
+          format: int64
+          description: Market time of the latest trade or mark of the accounts.
+        equityKind:
+          type: string
+          enum: [equity, mark]
+          description: Only when the total is one shared account.
+        equityAtMs:
+          type: integer
+          format: int64
+          description: Only when the total is one shared account.
+        kpi:
+          $ref: '#/components/schemas/LivePaperKpi'
+        pnl:
+          $ref: '#/components/schemas/LivePaperWindows'
+    LivePaperSummary:
+      type: object
+      required: [runId, stage, accountMode, totals]
+      properties:
+        runId:
+          type: string
+        stage:
+          type: string
+          enum: [SANDBOX, LIVE]
+        accountMode:
+          type: string
+          enum: [currency, instrument]
+        totals:
+          type: array
+          items:
+            $ref: '#/components/schemas/LivePaperTotal'
+    LivePaperInstrumentItem:
+      type: object
+      required: [instrument, currency, account, trades, wins, losses, realisedPnl]
+      description: One instrument, the same shape for a shared account and for an account of its own.
+      properties:
+        instrument:
+          type: string
+          example: BTC/USDT
+        currency:
+          type: string
+        account:
+          type: string
+          enum: [shared, isolated]
+        trades:
+          type: integer
+          format: int64
+        wins:
+          type: integer
+          format: int64
+        losses:
+          type: integer
+          format: int64
+        winRate:
+          type: number
+          format: double
+        realisedPnl:
+          type: number
+          format: double
+        unrealisedPnl:
+          type: number
+          format: double
+        totalPnl:
+          type: number
+          format: double
+        returnPct:
+          type: number
+          format: double
+          description: Realised PnL as a percent (0–100 scale) of `returnBasis`.
+        returnBasis:
+          type: string
+          enum: [account, own]
+          description: '`account`: the shared account''s `initialFunding`; `own`: its own account''s.'
+        openPosition:
+          type: object
+          additionalProperties: true
+          description: What it holds now, as in `LivePaperInstrument.openPosition`.
+        kpi:
+          $ref: '#/components/schemas/LivePaperKpi'
+        asOfMs:
+          type: integer
+          format: int64
+        pnl:
+          $ref: '#/components/schemas/LivePaperWindows'
+    LivePaperInstrumentList:
+      type: object
+      required: [accountMode, instruments]
+      properties:
+        accountMode:
+          type: string
+          enum: [currency, instrument]
+        instruments:
+          type: array
+          items:
+            $ref: '#/components/schemas/LivePaperInstrumentItem'
+        _links:
+          type: object
+          additionalProperties: true
+    LivePaperPnlBucket:
+      type: object
+      required: [fromMs, realisedPnl, closedTrades, wins, losses, totalPnlAtEnd]
+      properties:
+        fromMs:
+          type: integer
+          format: int64
+        realisedPnl:
+          type: number
+          format: double
+        closedTrades:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        totalPnlAtEnd:
+          type: number
+          format: double
+          description: The total PnL at the interval's end, open positions as they were marked then.
+    LivePaperPnl:
+      type: object
+      required: [interval, buckets]
+      properties:
+        interval:
+          type: string
+          enum: [1h, 1d]
+        currency:
+          type: string
+        instrument:
+          type: string
+        asOfMs:
+          type: integer
+          format: int64
+        buckets:
+          type: array
+          items:
+            $ref: '#/components/schemas/LivePaperPnlBucket'
+    LivePaperRunsSummary:
+      type: object
+      required: [groupBy]
+      description: '`groups` for `groupBy` `run` and `strategy`, `instruments` for `instrument`.'
+      properties:
+        groupBy:
+          type: string
+          enum: [run, strategy, instrument]
+        groups:
+          type: array
+          items:
+            type: object
+            required: [totals]
+            properties:
+              runId:
+                type: string
+              strategyId:
+                type: string
+              name:
+                type: string
+              state:
+                type: string
+              accountMode:
+                type: string
+                enum: [currency, instrument]
+              runs:
+                type: integer
+                description: With `groupBy=strategy`, the paper runs added.
+              totals:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LivePaperTotal'
+        instruments:
+          type: array
+          items:
+            type: object
+            required: [currency, instrument, runs, trades, wins, losses, realisedPnl]
+            properties:
+              currency:
+                type: string
+              instrument:
+                type: string
+              runs:
+                type: integer
+              trades:
+                type: integer
+                format: int64
+              wins:
+                type: integer
+                format: int64
+              losses:
+                type: integer
+                format: int64
+              winRate:
+                type: number
+                format: double
+              realisedPnl:
+                type: number
+                format: double
+              unrealisedPnl:
+                type: number
+                format: double
+              totalPnl:
+                type: number
+                format: double
+              partial:
+                type: boolean
+        _links:
+          type: object
+          additionalProperties: true
+    LiveRunPaperFigure:
+      type: object
+      required: [accountMode]
+      description: A paper run's figure in `GET /live`, the first of its totals (currencies in order).
+      properties:
+        accountMode:
+          type: string
+          enum: [currency, instrument]
+        currency:
+          type: string
+        totalPnl:
+          type: number
+          format: double
+        totalPnlPct:
+          type: number
+          format: double
+        realisedPnlPct:
+          type: number
+          format: double
+        partial:
+          type: boolean
+        asOfMs:
+          type: integer
+          format: int64
     LiveSignal:
       type: object
       required: [v, signalId, runId, stage, type, eventTsMs, emittedAtMs, instrument, digest]

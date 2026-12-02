@@ -57,6 +57,7 @@ curl https://api.qtsurfer.net/v1/account \
 | `maxDatasets` | maximum number of active [datasets](datasets.md) your tier allows |
 | `maxCollections` | maximum number of [dataset collections](datasets.md#collections) your plan lets you keep. A new one past it is refused with `429`, `reason: PLAN_LIMIT`. See [Collections by plan](datasets.md#collections-by-plan) |
 | `maxDatasetBytes` | maximum size, in bytes, of a single dataset version **as stored** (the `bytes` of its ready version: for a CSV upload, the converted file, not the file you upload). See [Size limits](datasets.md#size-limits) |
+| `maxLiveInstrumentsPerRun` | maximum number of instruments one live run may read at once on your plan. Starting or attaching past it is refused, with a message that names the number. Absent when your plan sets no cap |
 | `maxTotalStorageBytes` | maximum combined storage, in bytes, across every dataset, strategy-execution signal, and registered strategy on your account — see below |
 
 ## Getting your live usage
