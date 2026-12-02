@@ -272,6 +272,7 @@ POST /signals/subscriptions/{subscriptionId}/runs
 | `type` | Optional, `ticker` or `kline`, `kline` by default. How the run reads a centralized exchange's instrument; it must be one the run's strategy consumes. A pool is always read as `kline`. |
 | `warmFrom` | Optional, `0` to `3600`, `0` by default: the warm-up of each attachment a delivery makes (see [Warming up](live.md#warming-up-warmfrom)). With `0` the strategy reads from the moment of the delivery, which is the fastest way to act on a notice. A pool delivered to a run that already reads another is read from that moment, whatever this says. |
 | `resolveInstrument` | Optional, `true` by default. For a pool: whether the strategy is told of it when the pool delivers its first candle (`true`) or at once, with a stand-in instrument (`false`), as for [an attachment](live.md#the-instrument-of-a-pool). |
+| `dedupeMinutes` | Optional, `0` to `10080` (a week): a duplicate window, in minutes. While it lasts, a notice about an instrument this feed already attached is not attached again: no pool is followed, the run is not started again, nothing counts against your plan, and the delivery is `SKIPPED` with the reason `DUPLICATE`. It counts from the attachment the feed made, so a repeat while the instrument is still attached does not move it. Left out, the feed has none; `0` turns it off. Sent for a run the subscription already feeds, it is the one thing that changes. |
 
 A subscription feeds at most its `maxRuns` runs at once (`429` with `reason: SUBSCRIPTION_RUNS_LIMIT` past it), and a
 run is fed by one subscription of a channel at a time (`409` with `reason: RUN_FED_BY_ANOTHER`, which only a second
@@ -300,7 +301,7 @@ subscription at a delayed level learns of the instrument no earlier than its lev
 | `ATTACHED` | The instrument was attached to the run; `attachmentId` names the attachment. Read the run's `attachments` for how it stands. A notice about an instrument the run already has attached counts as delivered, with that attachment. |
 | `REFUSED` | The run could not take it; `reason` says why (below). |
 | `EXPIRED` | Not made before the notice expired. |
-| `SKIPPED` | Not made: `NOT_RUNNING` (the run was not running), `UNSUBSCRIBED` (the run is no longer fed, or the subscription was cancelled), `ACCESS_REVOKED` (the provider revoked its code), `SUBSCRIPTION_EXPIRED` or `CHANNEL_DELETED`. |
+| `SKIPPED` | Not made: `NOT_RUNNING` (the run was not running), `UNSUBSCRIBED` (the run is no longer fed, or the subscription was cancelled), `ACCESS_REVOKED` (the provider revoked its code), `SUBSCRIPTION_EXPIRED`, `CHANNEL_DELETED` or `DUPLICATE` (the feed attached the same instrument within its duplicate window, `dedupeMinutes`). |
 
 The `reason` of a `REFUSED` delivery:
 

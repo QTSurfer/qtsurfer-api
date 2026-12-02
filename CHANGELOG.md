@@ -7,6 +7,17 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.82] — 2026-12-02
+
+### Added
+
+- **A duplicate window per feed, `dedupeMinutes`.** When feeding a run from a subscription (`POST
+  /signals/subscriptions/{subscriptionId}/runs`), `dedupeMinutes` (0 to 10080) sets a window during which a notice about an
+  instrument the feed already attached is not attached again: no pool is followed, the run is not started again, nothing counts
+  against the plan, and the delivery is `SKIPPED` with the new reason `DUPLICATE`. It counts from the feed's attachment. Left out,
+  there is none, as before; `0` turns it off; sent for a run already fed, it is the one thing that changes. Each run of a subscription
+  shows `dedupeMinutes` when it has one.
+
 ## [0.128.81] — 2026-12-01
 
 ### Fixed

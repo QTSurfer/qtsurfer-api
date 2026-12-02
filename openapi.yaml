@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.81
+  version: 0.128.82
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -10714,6 +10714,16 @@ components:
           type: boolean
           default: true
           description: 'As for `POST /live/{runId}/attachments`, for each pool a delivery attaches. For a `dex` pool. `true`: the strategy is told of the source, with the pair the pool''s candles carry, when the pool delivers its first candle. `false`: it is told at once, with a stand-in instrument made of the pool''s address and `<exchange>:<segment>`. A centralized exchange''s source accepts the field and ignores it. See "The instrument of a pool" in the Live execution guide.'
+        dedupeMinutes:
+          type: integer
+          minimum: 0
+          maximum: 10080
+          description: |
+            A duplicate window, in minutes: while it lasts, a notice about an instrument this feed already attached is not
+            attached again, and its delivery is `SKIPPED` with the reason `DUPLICATE`. It counts from the attachment the
+            feed made, so a repeat while the instrument is still attached does not move it. Left out, the feed has none
+            (as before); `0` turns it off. For a run this subscription already feeds, a `dedupeMinutes` you send is the
+            one thing that changes.
     SignalSubscriptionRun:
       type: object
       required: [runId, type, warmFrom, createdAtMs]
@@ -10727,6 +10737,9 @@ components:
           type: integer
         resolveInstrument:
           type: boolean
+        dedupeMinutes:
+          type: integer
+          description: The feed's duplicate window in minutes, when it has one. See `dedupeMinutes` when feeding a run.
         createdAtMs:
           type: integer
           format: int64
@@ -10822,8 +10835,8 @@ components:
             longer includes live runs or subscriptions), `OTHER_FEED` (the run reads another market feed), `NOT_ACCEPTED`
             (the run's strategy does not accept that instrument or `type`) or `CAPACITY` (the platform had no room).
             `SKIPPED`: `NOT_RUNNING`, `UNSUBSCRIBED` (the run is no longer fed, or the subscription was cancelled),
-            `ACCESS_REVOKED` (the provider revoked the code), `SUBSCRIPTION_EXPIRED` or `CHANNEL_DELETED`. The set may
-            grow.
+            `ACCESS_REVOKED` (the provider revoked the code), `SUBSCRIPTION_EXPIRED`, `CHANNEL_DELETED` or `DUPLICATE` (the
+            feed attached the same instrument within its duplicate window, `dedupeMinutes`). The set may grow.
         message:
           type: string
           description: A sentence saying more about a `REFUSED` delivery. Do not parse it.
