@@ -7,6 +7,12 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.85] — 2026-12-03
+
+### Added
+
+- A `run:<runId>` channel on the live WebSocket connection (`asyncapi.yaml` 0.5.0), for the run's owner: a notice each time the run, its attachments or its deliveries change, naming what to read again (`changed`). It carries no state and keeps nothing.
+
 ## [0.128.84] — 2026-12-03
 
 ### Changed

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.84
+  version: 0.128.85
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -3773,7 +3773,8 @@ paths:
 
         **Polling it costs nothing when nothing changed.** The answer carries an `ETag`. Send it back
         in `If-None-Match` and the answer is `304` with no body for as long as the run reads the
-        same; any change to what this route answers gives a new tag.
+        same; any change to what this route answers gives a new tag. To be told when to read it
+        again, subscribe to `run:<runId>` on the WebSocket connection.
       parameters:
         - name: If-None-Match
           in: header
@@ -5442,7 +5443,8 @@ paths:
       summary: Mint a WebSocket connection token
       description: |
         Mints a short-lived token for the WebSocket connection used to receive a run's signals in
-        real time and to call `live.params` (the WebSocket form of `PUT /live/{runId}/params`) —
+        real time, to be told when a run of yours changes (`run:<runId>`) and to call `live.params`
+        (the WebSocket form of `PUT /live/{runId}/params`) —
         see the "Live execution" guide linked from this tag's description for the full protocol.
         Carries no request body.
       responses:

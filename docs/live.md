@@ -620,7 +620,8 @@ run you have already stopped still shows up, unlike `GET /live/public`, which ne
 `GET /strategy/{strategyId}/live` gives, plus `updatedAtMs`, when the run last changed. That value
 only moves forward, so when you keep your own copy of a run, apply a read only if its `updatedAtMs`
 is larger than the one you hold. A run that is not yours, or does not exist, answers `404`; a run
-someone made public is found through `GET /live/public`, not here.
+someone made public is found through `GET /live/public`, not here. To learn when to read it again, without
+reading on a timer, see [Knowing when a run changes](#knowing-when-a-run-changes-the-runrunid-channel).
 
 ## Visibility
 
@@ -899,6 +900,40 @@ Each signal pushed on a `sig:<runId>` channel (the `pub.data` of the `push` fram
 
 Who owns the run, which strategy or compilation produced a signal, and the exact market-data
 position behind it are never included on this channel, whether the run is public or private.
+
+## Knowing when a run changes: the `run:<runId>` channel
+
+A page or a program that follows a run does not have to read it on a timer to notice that it started, was
+promoted, failed, or took or let go a source. On the same [WebSocket connection](#receiving-signals-and-updating-parameters-live-the-websocket-connection),
+subscribe to `run:<runId>`:
+```json
+{"id": 7, "subscribe": {"channel": "run:6TzAPiPpsOWwBLdLBZCxwH"}}
+```
+Only the run's owner may, whatever the run's `visibility`; anyone else gets `{"id": 7, "error": {"code": 103,
+"message": "permission denied"}}`. It does not depend on `relay`, and it works in every stage, for a run that is
+waiting for a source too.
+
+When something of the run changes, a notice arrives:
+```json
+{"push": {"channel": "run:6TzAPiPpsOWwBLdLBZCxwH", "pub": {"data": {"v": 1, "runId": "6TzAPiPpsOWwBLdLBZCxwH", "changed": ["attachments"], "atMs": 1790000000000}}}}
+```
+A notice says that something changed, not what it is now. Read it again:
+
+| In `changed` | Read again |
+|---|---|
+| `run` | `GET /live/{runId}`: its state, `stage`, `desired`, `reason`, parameters, name and visibility |
+| `attachments` | `GET /live/{runId}`: the `attachments`, with their `state`, `reason` and `transitions` |
+| `deliveries` | `GET /live/{runId}/deliveries` |
+
+- `changed` may gain values: ignore those you do not know.
+- Several changes may arrive in one notice, and the same change may be announced twice. Reading again is
+  always safe; with the `ETag` of your last `GET /live/{runId}` in `If-None-Match` it costs a `304` when what
+  you would read is what you hold.
+- Delivery is best effort and the channel keeps nothing. Read the run once after you subscribe and after every
+  reconnection, and if you cannot afford to miss a change, keep a slow read of the run as well.
+- Signals are not announced here: they arrive on [`sig:<runId>`](#receiving-signals-and-updating-parameters-live-the-websocket-connection).
+  Nor are the figures of `stats` or the results of a paper run, which change all the time while a run reads a
+  market.
 
 ## A plain WebSocket stream of a run
 

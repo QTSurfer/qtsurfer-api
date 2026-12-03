@@ -1,10 +1,10 @@
 asyncapi: 3.1.0
 info:
   title: QTSurfer Live Execution WebSocket
-  version: 0.4.0
+  version: 0.5.0
   description: |
-    The WebSocket side of Live Execution: receive a live run's signals as they happen, and change its
-    parameters over the same connection. The REST side (starting, reading and stopping runs, minting
+    The WebSocket side of Live Execution: receive a live run's signals as they happen, be told when
+    the run changes, and change its parameters over the same connection. The REST side (starting, reading and stopping runs, minting
     the connection token, reading signals already produced) is in `openapi.yaml`; the narrative guide
     is [`docs/live.md`](https://github.com/QTSurfer/qtsurfer-api/blob/main/docs/live.md).
 
@@ -31,8 +31,9 @@ info:
     2. Open the socket and send `connect` with that token, as the first frame.
     3. `subscribe` to `sig:<runId>` to receive the run's signals as `push` frames.
     4. `history` to read the signals the channel of a run in the `sandbox` stage still holds, from before you subscribed or from while you were disconnected.
-    5. `rpc` with method `live.params` to change the run's parameters (owner only).
-    6. Answer every server ping (`{}`) with a pong (`{}`), and `refresh` the token before `ttl` runs out.
+    5. `subscribe` to `run:<runId>` to be told when a run of yours changes, and read it again over REST (owner only).
+    6. `rpc` with method `live.params` to change the run's parameters (owner only).
+    7. Answer every server ping (`{}`) with a pong (`{}`), and `refresh` the token before `ttl` runs out.
 
     ## Origins
 
@@ -60,8 +61,8 @@ channels:
     title: Live Execution connection
     description: >-
       One WebSocket connection carries every command, reply and push. Signal channels
-      (`sig:<runId>`) are not separate sockets: they are names inside `subscribe` commands and
-      `push` frames on this one connection.
+      (`sig:<runId>`) and run channels (`run:<runId>`) are not separate sockets: they are names
+      inside `subscribe` commands and `push` frames on this one connection.
     messages:
       connect:
         $ref: '#/components/messages/Connect'
@@ -87,6 +88,8 @@ channels:
         $ref: '#/components/messages/ErrorReply'
       signalPush:
         $ref: '#/components/messages/SignalPush'
+      runChangePush:
+        $ref: '#/components/messages/RunChangePush'
       unsubscribePush:
         $ref: '#/components/messages/UnsubscribePush'
       ping:
@@ -111,8 +114,11 @@ operations:
         - $ref: '#/channels/connection/messages/connectReply'
   subscribe:
     action: send
-    title: Subscribe to a run's signals
-    summary: Allowed for the run's owner, or for anyone when the run is public and live; otherwise error 103.
+    title: Subscribe to a run's channel
+    summary: >-
+      `sig:<runId>`, the run's signals: allowed for the run's owner, or for anyone when the run is
+      public and live. `run:<runId>`, the notices of its changes: allowed for the run's owner only.
+      Otherwise error 103.
     channel:
       $ref: '#/channels/connection'
     messages:
@@ -180,6 +186,17 @@ operations:
       $ref: '#/channels/connection'
     messages:
       - $ref: '#/channels/connection/messages/signalPush'
+  receiveRunChange:
+    action: receive
+    title: Be told that a run changed
+    summary: >-
+      A notice on `run:<runId>` that something of the run changed. It carries no state: read the run
+      again over REST. Delivery is best effort and the channel keeps nothing, so read the run once
+      after subscribing and after every reconnection.
+    channel:
+      $ref: '#/channels/connection'
+    messages:
+      - $ref: '#/channels/connection/messages/runChangePush'
   receiveUnsubscribe:
     action: receive
     title: Removed from a run's channel
@@ -444,6 +461,21 @@ components:
                   regenerated: false
                   digest: '9f2c…'
                 offset: 42
+    RunChangePush:
+      name: runChangePush
+      title: run change notice
+      payload:
+        $ref: '#/components/schemas/RunChangePushFrame'
+      examples:
+        - payload:
+            push:
+              channel: 'run:6TzAPiPpsOWwBLdLBZCxwH'
+              pub:
+                data:
+                  v: 1
+                  runId: '6TzAPiPpsOWwBLdLBZCxwH'
+                  changed: [attachments]
+                  atMs: 1790000000000
     UnsubscribePush:
       name: unsubscribePush
       title: server unsubscribe
@@ -481,6 +513,52 @@ components:
       description: '`sig:` followed by the run''s `runId`.'
       examples:
         - 'sig:6TzAPiPpsOWwBLdLBZCxwH'
+    RunChannel:
+      type: string
+      pattern: '^run:.+$'
+      description: '`run:` followed by the run''s `runId`.'
+      examples:
+        - 'run:6TzAPiPpsOWwBLdLBZCxwH'
+    RunChange:
+      type: object
+      required: [v, runId, changed, atMs]
+      description: 'Notice that something of a run changed. It names what to read again and carries no state.'
+      properties:
+        v:
+          type: integer
+          const: 1
+        runId:
+          type: string
+        changed:
+          type: array
+          minItems: 1
+          description: >-
+            What changed. `run` and `attachments`: read `GET /v1/live/{runId}` again. `deliveries`: read
+            `GET /v1/live/{runId}/deliveries` again. More values may be added: ignore those you do not
+            know.
+          items:
+            type: string
+            examples: [run, attachments, deliveries]
+        atMs:
+          type: integer
+          format: int64
+          description: When the notice was made, epoch milliseconds.
+    RunChangePushFrame:
+      type: object
+      required: [push]
+      properties:
+        push:
+          type: object
+          required: [channel, pub]
+          properties:
+            channel:
+              $ref: '#/components/schemas/RunChannel'
+            pub:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '#/components/schemas/RunChange'
     ConnectCommand:
       type: object
       required: [id, connect]
@@ -537,7 +615,9 @@ components:
           required: [channel]
           properties:
             channel:
-              $ref: '#/components/schemas/SignalChannel'
+              oneOf:
+                - $ref: '#/components/schemas/SignalChannel'
+                - $ref: '#/components/schemas/RunChannel'
     SubscribeReplyFrame:
       type: object
       required: [id, subscribe]
@@ -547,9 +627,10 @@ components:
         subscribe:
           type: object
           description: >-
-            Success. It may carry protocol fields about stream position; missed signals are not
-            replayed on this channel — read them with `history` while the run is in the `sandbox`
-            stage, or with `GET /v1/live/{runId}/signals` in either stage.
+            Success. It may carry protocol fields about stream position; nothing missed is replayed.
+            On `sig:<runId>` read missed signals with `history` while the run is in the `sandbox`
+            stage, or with `GET /v1/live/{runId}/signals` in either stage. On `run:<runId>` read the
+            run again.
     HistoryCommand:
       type: object
       required: [id, history]
