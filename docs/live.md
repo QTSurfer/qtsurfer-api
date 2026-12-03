@@ -123,8 +123,9 @@ limit. Call `DELETE` on it, then start again.
 
 The exception is a run that cannot run, and will not by waiting: when its strategy cannot consume its
 source type, when its strategy no longer works with the current version of the platform, or when the pool of a
-`dex` run is not a pool or has no room to be followed, the platform stops it itself (`desired` becomes `STOPPED`,
-`state` stays `FAILED`, `reason` says why), so it does not hold a place.
+`dex` run is not a pool, has no room to be followed or has no data, the platform stops it itself (`desired` becomes `STOPPED`,
+`state` stays `FAILED`, `reason` says why), so it does not hold a place. A `dex` pool the platform will not follow does
+not normally fail the run at all: the run waits (see [DEX pools](#dex-pools)).
 
 ### Why a run failed or stopped
 
@@ -143,7 +144,11 @@ one of a fixed set of sentences, so a client can match on it.
 | `The run stopped because it lost its data feed.` | The run's market data stream broke and the run stalled. |
 | `The run could not start: its pool address is not a pool of that protocol on that chain.` | A `dex` run (see [DEX pools](#dex-pools)) names an address that is not a pool of its protocol on its chain, or whose tokens the platform cannot read. |
 | `The run could not start: the platform is following as many pools as it can right now. Try again later.` | A `dex` run names a pool the platform has no room to follow. |
+| `The run could not start: the platform has no data of its pool or token. Try again later.` | A `dex` run names a pool or a token the platform has no data of: its data provider is not delivering, or the token does not trade. |
 | `The run failed.` | Anything else. |
+
+The three sentences about a `dex` pool or token are rare: one the platform will not follow normally does not fail the
+run, which waits instead (see [DEX pools](#dex-pools)).
 
 The set may grow. Read an unrecognised sentence as "the run failed", and do not parse it for
 detail: the text is for people.
@@ -325,27 +330,28 @@ holds, with these differences:
   which is when the first run asks for it.
 - **A gap is a gap.** While the platform cannot follow a token, no candles are published for it: a second with no
   candle was not observed, whereas a candle with zero volume and zero trades is a market that did not trade.
-- **A token that does not trade is refused.** A mint that is not a token of pump.fun or PumpSwap, or a token that
-  does not trade for a while after the run asks for it, is refused like any pool the platform cannot serve: the run
-  fails with the usual reason (below) and holds no place. It takes longer than for a pool, because the platform
-  waits for the token to trade before it refuses it.
+- **A token that does not trade is not followed.** A mint that is not a token of pump.fun or PumpSwap, or a token that
+  does not trade for a while after the run asks for it, ends like any pool the platform will not follow: its attachment
+  ends `DETACHED` and the run waits (see below). It takes longer than for a pool, because the platform waits for the
+  token to trade before it gives up.
 
-A `dex` run whose pool cannot be served fails within seconds instead of waiting for candles that will not come,
-and the platform stops it, so it holds no place (see [Why a run failed or stopped](#why-a-run-failed-or-stopped)):
+A `dex` pool the platform will not follow does not fail the run, whether the run was started with it or it was
+attached later. Its attachment ends `DETACHED` with a `reason` that says why, and a run left with no source waits
+(`state: WAITING`, `desired` stays `RUNNING`) until you [attach](#attaching-and-detaching-a-source) another source or
+stop it:
 
-- The address is not a pool of that protocol on that chain, or the platform cannot read its tokens: the
-  `reason` is `The run could not start: its pool address is not a pool of that protocol on that chain.` It takes
-  a few seconds. Start the same address again right away and it can take a little longer.
-- The platform is following as many pools as it can: the `reason` is `The run could not start: the platform is
-  following as many pools as it can right now. Try again later.` It takes a few seconds. Starting again works
-  once there is room: a pool is released a few minutes after the last run reading it has stopped.
+- `REFUSED`: the address is not a pool of that protocol on that chain, or the platform cannot read its tokens. It
+  takes a few seconds. Ask for the same address again right away and it can take a little longer.
+- `CAPACITY`: the platform is following as many pools as it can. It takes a few seconds. Attaching again works once
+  there is room: a pool is released a few minutes after the last run reading it has stopped.
+- `NO_DATA`: the platform has no data of the pool or the token. The address may well be right: attach it again later.
+
+`GET /live/{runId}/instruments` shows the latest attachment of each instrument, with its `reason`.
 
 A chain or a protocol that `GET /exchanges` does not list for a `dex` exchange is refused with `400` when the run
-is started. A source that passes that and still cannot be run is accepted and then fails within seconds too,
-with `The run could not start: its definition was refused.` as the `reason`: an instrument that is not an
-address, more than one, or a `ticker` type. A kline strategy is required, as for any `kline` source:
-starting a ticker strategy on a `dex` source is refused with `400`. A start that leaves `instruments` out, or
-sends `["*"]`, is refused with `402` on a plan without the wildcard; on any other the run fails as above.
+is started, and so are an instrument that is not an address (`["*"]` included, on every plan), more than one
+instrument, a start that names no pool, and a `ticker` type. A kline strategy is required, as for any `kline` source:
+starting a ticker strategy on a `dex` source is refused with `400`.
 
 #### Several pools in one run
 
@@ -456,12 +462,11 @@ newest of its retained signals were produced, and what a paper run closed in it.
 `reason` is a string that may gain values: `OWNER` (you detached it), `REFUSED` (the platform refused it), `POOL_GONE` (a
 `dex` pool stopped being followed), `CAPACITY` (the platform has no room to follow it), `SAME_PAIR` (a `dex` pool of a pair the run
 already reads through another pool), `STRATEGY` (the strategy asked for it) and `NO_DATA` (the platform has had
-no data for the source for a while: an instrument of a centralized exchange that it does not capture, or a `dex` pool or token whose data does not arrive). A run started with a `dex`
-source that the platform will not follow fails as it always has (see [Why a run failed or
-stopped](#why-a-run-failed-or-stopped)). A pool attached afterwards is not like that, whether the run is already reading or is
-waiting: a pool that the platform will not follow never fails the run. The attachment ends `DETACHED` with the
+no data for the source for a while: an instrument of a centralized exchange that it does not capture, or a `dex` pool or token whose data does not arrive). A `dex` pool that the platform will not follow does not
+fail the run, whether the run was started with it, or it was attached while the run was reading or waiting. The
+attachment ends `DETACHED` with the
 `reason` `REFUSED` (it is not a pool of that protocol on that chain) or `CAPACITY` (the platform has no room to follow it),
-usually within half a minute of the attach taking effect; the run goes on with the sources it reads, or waits for the next attach if it had none,
+usually within half a minute of taking effect; the run goes on with the sources it reads, or waits for the next attach if it had none,
 and the strategy's `onDetach` is told `CAPACITY` when the platform has no room and `REFUSED` otherwise, `SAME_PAIR` included.
 
 A pool or a token that stops delivering is taken away the same way. While it follows a pool the platform publishes a candle every second,

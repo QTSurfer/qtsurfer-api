@@ -7,6 +7,18 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.84] — 2026-12-03
+
+### Changed
+
+- In the rare case a `dex` run fails for lack of data of its pool or token, `reason` says so (`The run could not start: the platform has no data of its pool or token. Try again later.`) instead of saying that the address is not a pool.
+
+### Fixed
+
+- A `dex` pool or token the platform will not follow, the one a run is started with included, does not fail the run: its attachment ends `DETACHED` (`REFUSED`, `CAPACITY` or `NO_DATA`) and the run waits for another source. The reference said such a start failed.
+- A `dex` start with an instrument that is not an address, with more than one, or with a `ticker` type is refused with `400`. The reference said it was accepted and then failed.
+- A `dex` start that sends `["*"]` or names no pool is refused with `400` on every plan. The reference said `402` on a plan without the wildcard.
+
 ## [0.128.83] — 2026-12-02
 
 ### Added

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.83
+  version: 0.128.84
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -10056,14 +10056,15 @@ components:
             exceeding its resource allowance; the text says which limit) or one of a fixed set of sentences for
             a `FAILED` run: the strategy cannot consume the source type the run was started with, the run's
             definition was refused, the pool address of a `dex` run is not a pool of its protocol on its chain,
-            the platform has no room to follow the pool of a `dex` run, the run could not start after several
+            the platform has no room to follow the pool of a `dex` run or has no data of it, the run could not start after several
             attempts, the strategy failed while processing data, the run lost its data feed, or the generic
             `The run failed.`. The set may grow:
             read an unrecognised sentence as a failure and do not parse it. A `FAILED` run usually stays
             `desired: RUNNING` until you stop it, and counts as active (`409` on a new start, and toward your
             live-run limit) until then; one that cannot run, and will not by waiting, because its strategy cannot
-            consume its source type or because the pool of a `dex` run is not a pool or has no room to be followed,
-            is stopped by the platform itself (`desired: STOPPED`), so it holds no place.
+            consume its source type or because the pool of a `dex` run is not a pool, has no room to be followed or has no data,
+            is stopped by the platform itself (`desired: STOPPED`), so it holds no place. A `dex` pool the platform
+            will not follow does not normally fail the run: its attachment ends `DETACHED` and the run waits (`WAITING`).
         sources:
           type: array
           items:
@@ -10270,14 +10271,15 @@ components:
             exceeding its resource allowance; the text says which limit) or one of a fixed set of sentences for
             a `FAILED` run: the strategy cannot consume the source type the run was started with, the run's
             definition was refused, the pool address of a `dex` run is not a pool of its protocol on its chain,
-            the platform has no room to follow the pool of a `dex` run, the run could not start after several
+            the platform has no room to follow the pool of a `dex` run or has no data of it, the run could not start after several
             attempts, the strategy failed while processing data, the run lost its data feed, or the generic
             `The run failed.`. The set may grow:
             read an unrecognised sentence as a failure and do not parse it. A `FAILED` run usually stays
             `desired: RUNNING` until you stop it, and counts as active (`409` on a new start, and toward your
             live-run limit) until then; one that cannot run, and will not by waiting, because its strategy cannot
-            consume its source type or because the pool of a `dex` run is not a pool or has no room to be followed,
-            is stopped by the platform itself (`desired: STOPPED`), so it holds no place.
+            consume its source type or because the pool of a `dex` run is not a pool, has no room to be followed or has no data,
+            is stopped by the platform itself (`desired: STOPPED`), so it holds no place. A `dex` pool the platform
+            will not follow does not normally fail the run: its attachment ends `DETACHED` and the run waits (`WAITING`).
         sources:
           type: array
           items:
