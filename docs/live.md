@@ -530,6 +530,86 @@ with no source attached is refused with `409`: there is nothing to deliver it to
 The strategy is told of each attach and detach, see [QTScript](qtscript.md#attaching-and-detaching-a-source) and
 [Coding Java strategies](strategy_coding.md#attaching-and-detaching-a-source).
 
+### Recording the signals of an attachment
+
+The signals of a run are kept for a limited span (see [The window moves](#the-window-moves-and-cursors-expire)). A run
+that waits can also record them into files, so that you can look afterwards at what it did with each source. Start it with
+no `sources` and `storeSignals: true`:
+
+```json
+{"sources": [], "storeSignals": true}
+```
+
+`storeSignals` is set at start and holds for every attachment of the run. With a source in `sources` it is `400`.
+
+- **What is recorded.** Each attachment records the signals the run publishes about the source's instruments from the
+  moment the source takes effect until the run lets it go, by market time (`eventTsMs`), in the `sandbox` and in the
+  `live` stage: `hint`, `info`, `marker`, `command` and `system`. What belongs to the time replayed to warm up
+  (`warmFrom`) is not part of it.
+- **Paper trading.** In a run with `paper.output: mix`, the `paper` items that name one of the source's instruments are
+  recorded too; the ones about a whole account, with no instrument, are not. With `separate`, the default, paper trading
+  stays out of the run's signals, and of the recording: read it with the [paper routes](live_paper.md).
+- **One recording per attachment.** Attaching the same instrument again makes a new attachment, with its own recording.
+- **Owner only**, also for a `public` run.
+- **Kept until you delete it.** Stopping the run does not remove it.
+- **It uses your storage.** The files count against your `maxTotalStorageBytes` (see [Account](account.md)). When your
+  storage is full the recording is cut short and says so; the run goes on.
+
+**How it ends.** The attachment, in `attachments` of the run and in `GET /live/{runId}/instruments`, gets `signalsUpload`
+when its recording is over: after the source is let go or the run stops or fails, or earlier when it is cut short. Until
+then it is absent. With `Done` or `Skipped`, `signalCount` says how many signals the files hold. The run reads differently when that happens, so a client that follows it by its
+`ETag` or by the [`run:<runId>` channel](#knowing-when-a-run-changes-the-runrunid-channel) learns of it.
+
+| `signalsUpload` | What it means |
+|---|---|
+| `Done` | The files hold the recording. |
+| `Skipped` | There was nothing to record, or your storage was full: the files, if any, hold what had been recorded. `signalsUploadReason` says which. |
+| `Failed` | It could not be stored; `signalsUploadReason` says more. |
+| `Deleted` | You deleted the files. |
+
+**Downloading.** `GET /live/{runId}/attachments/{attachmentId}/signals`:
+
+```json
+{
+  "attachmentId": "3p5YyWkq0vH2nJb7LrT9Zc",
+  "signalsUpload": "Done",
+  "signalCount": 214,
+  "signalsEventsUrl": "https://storage.qtsurfer.com/…/events.lastra",
+  "signalsSeriesUrl": "https://storage.qtsurfer.com/…/series.lastra"
+}
+```
+
+The addresses do not last: read the route again for new ones. `DELETE` on the same path removes the files of a recording
+that is over and frees their space.
+
+**The files.** Two [Lastra](https://github.com/QTSurfer/lastra-java) files, readable for example with
+[lastra-java](https://github.com/QTSurfer/lastra-java) or [lastra-ts](https://github.com/QTSurfer/lastra-ts). The
+**events file** holds, in its events section, one row for each `hint`, `marker`, `command`, `system` and `paper` signal. The
+**series file** holds, in its series section, one row for each `info` signal. Rows are in market time order. A file that
+would have no rows is not there, and neither is its address.
+
+| Column | File | Type | What it holds |
+|---|---|---|---|
+| `eventTsMs` | both | long | Market time of the signal, in milliseconds since the epoch. |
+| `stage` | both | text | `sandbox` or `live`. |
+| `symbol` | both | text | `instrument.symbol` of the signal. |
+| `instrumentId` | both | text | `instrument.id`, for a `dex` source; empty otherwise. |
+| `paramsVersion` | both | long | The parameter set in force. |
+| `type` | events | text | `hint`, `marker`, `command`, `system` or `paper`. |
+| `kind` | events | text | As in the [signal](#signal-shape); empty when it has none. |
+| `signalId` | events | text | The signal's id. |
+| `order` | events | text (JSON) | The `order` of a `hint`; empty otherwise. |
+| `data` | events | text (JSON) | The signal's `data`. |
+| `data.<key>` | series | double | One column for each key of `data` that holds numbers; `NaN` in a row with no number under that key. |
+| `data` | series | text (JSON) | What of a row's `data` is not in a `data.<key>` column: other kinds of values, a key too long to name a column, keys beyond what a file holds as columns. |
+
+Read both the `data.<key>` columns and `data`: a value of a row is in one or the other. Each file says what it is a
+recording of in the metadata of its `eventTsMs` column: `runId`, `attachmentId`, `venueType`, `exchange`, `segment` and
+`type`.
+
+The series holds the `info` signals the run publishes. In the `live` stage there are none but the ones the strategy
+emits: emit what you want to look at afterwards, for example with `emitInfo`.
+
 ## Warming up: `warmFrom`
 
 A strategy that reads an average, a window or any other indicator needs some history before its values
@@ -1103,7 +1183,8 @@ Follow it: it goes on from where the read stopped.
 
 ### The window moves, and cursors expire
 
-Signals are kept for a limited span, and the oldest are discarded continuously as new ones arrive.
+Signals are kept for a limited span, and the oldest are discarded continuously as new ones arrive. (A run that waits can
+[record them into files](#recording-the-signals-of-an-attachment).)
 How far back you can read is therefore not a fixed number of hours: a run producing a lot of signals
 consumes that span faster, and so do other runs sharing it. Two consequences worth designing for:
 

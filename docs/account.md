@@ -92,7 +92,7 @@ curl https://api.qtsurfer.net/v1/account/usage \
 | Field | Notes |
 |---|---|
 | `datasetsUsed` / `datasetBytesUsed` | active datasets and their combined current-version bytes — the same set `maxDatasets` limits |
-| `signalsUsed` / `signalBytesUsed` | recorded strategy-execution signal uploads and their combined bytes |
+| `signalsUsed` / `signalBytesUsed` | recorded signal uploads, of strategy executions and of [attachments of live runs](live.md#recording-the-signals-of-an-attachment), and their combined bytes |
 | `strategiesUsed` / `strategyBytesUsed` | registered strategies and the combined bytes of each one's source plus its latest compiled bytecode (superseded compilations aren't counted) |
 | `storageBytesUsed` | `datasetBytesUsed + signalBytesUsed + strategyBytesUsed` — the number checked against `GET /account`'s `maxTotalStorageBytes` |
 
@@ -103,6 +103,9 @@ and `POST /datasets/imports` both return `429` if your account is already at or 
 [Datasets](datasets.md) for the exact wording). Strategy-execution signals and registered
 strategies are reported in `storageBytesUsed` but do not themselves trigger a `429` — delete
 a dataset to free space if you're at your limit.
+
+A live run that [records signals](live.md#recording-the-signals-of-an-attachment) is not refused for it either: when your
+account is at the limit the recording is cut short and the run goes on. Deleting a recording frees its space.
 
 ## Related guides
 

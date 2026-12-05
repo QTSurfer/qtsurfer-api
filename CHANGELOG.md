@@ -7,6 +7,12 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.86] — 2026-12-05
+
+### Added
+
+- Recording the signals of an attachment. A waiting run started with `storeSignals: true` records, for each source attached to it, the signals the run publishes about that source's instruments, into two Lastra files: one with the `info` series and one with the other signals. Each attachment says how its recording ended (`signalsUpload`, `signalCount`); `GET /live/{runId}/attachments/{attachmentId}/signals` gives the download addresses and `DELETE` on the same path removes the files. They count against `maxTotalStorageBytes`.
+
 ## [0.128.85] — 2026-12-03
 
 ### Added

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.85
+  version: 0.128.86
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -3309,6 +3309,10 @@ paths:
         as `sandboxMinutes`. It can be set only here, when the run is started. See the "Live execution" guide, "How long the
         sandbox lasts".
 
+        **Recording signals.** Pass `storeSignals: true` on a start with no `sources` and the run records, for each
+        source you attach, the signals it publishes about it, into files you download once the recording is over. See the
+        "Live execution" guide, "Recording the signals of an attachment".
+
         **A plain WebSocket stream.** Pass `stream: true` to get a secret URL for this run's signals that a simple
         client, or a service that passes them on to others, can open as an ordinary WebSocket, from the sandbox stage
         on. The URL is in the response (`streamUrl`) and in `GET /strategy/{strategyId}/live`; treat it like a
@@ -4207,6 +4211,98 @@ paths:
         - bearerAuth: []
       tags:
         - Live Execution
+  '/live/{runId}/attachments/{attachmentId}/signals':
+    get:
+      operationId: getLiveAttachmentSignals
+      summary: Read the recording of an attachment's signals
+      description: |
+        How the recording of one attachment stands and, once it is over, where to download its files. For a run
+        started with `storeSignals`. The run's owner only, also for a `public` run.
+
+        The download addresses are made when you read this and do not last: read it again to get new ones. The events
+        file and the series file are two separate downloads; assume nothing about their addresses. What the files hold
+        is in the "Live execution" guide, "Recording the signals of an attachment".
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The recording. With no `signalsUpload` it is not over yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveAttachmentSignals'
+              example:
+                attachmentId: 3p5YyWkq0vH2nJb7LrT9Zc
+                signalsUpload: Done
+                signalCount: 214
+                signalsEventsUrl: https://storage.qtsurfer.com/recordings/3p5YyWkq0vH2nJb7LrT9Zc/events.lastra
+                signalsSeriesUrl: https://storage.qtsurfer.com/recordings/3p5YyWkq0vH2nJb7LrT9Zc/series.lastra
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run or attachment of yours, or the run does not record signals.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+    delete:
+      operationId: deleteLiveAttachmentSignals
+      summary: Delete the recording of an attachment's signals
+      description: |
+        Deletes the files of a recording that is over, and they stop counting against your storage. The attachment
+        then reads `signalsUpload: Deleted`. It cannot be undone. Repeating it is not an error. The run's owner only.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveAttachmentSignals'
+              example:
+                attachmentId: 3p5YyWkq0vH2nJb7LrT9Zc
+                signalsUpload: Deleted
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: No such run or attachment of yours, or the run does not record signals.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '409':
+          description: The recording is not over yet. Detach the source, or wait for its `signalsUpload`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
   '/live/{runId}/stream':
     post:
       operationId: rotateLiveStream
@@ -4563,7 +4659,7 @@ paths:
         brings together what is known of it: its `symbol`, the `name` a signal-channel notice gave it, its `source`, how
         its latest attachment stands (`attachment`), when the oldest and the newest of its signals still retained were
         produced (`firstSignalAtMs`, `lastSignalAtMs`; absent when none are) and, for a paper run, what was closed in it
-        (`paper`). The run's owner only.
+        (`paper`). On a run that records signals, `attachment` also says how its recording ended. The run's owner only.
       parameters:
         - name: runId
           in: path
@@ -7139,7 +7235,7 @@ components:
           example: 15728640
         signalsUsed:
           type: integer
-          description: Recorded strategy-execution signal uploads.
+          description: Recorded signal uploads, of strategy executions and of attachments of live runs.
           example: 1
         signalBytesUsed:
           type: integer
@@ -9830,6 +9926,15 @@ components:
           type: integer
           format: int64
           description: Epoch milliseconds, when the last change to this attachment takes effect.
+        signalsUpload:
+          $ref: '#/components/schemas/LiveSignalsUpload'
+        signalCount:
+          type: integer
+          format: int64
+          description: The signals in the recording's files. Present with `signalsUpload` `Done` or `Skipped`.
+        signalsUploadReason:
+          type: string
+          description: A sentence on why `signalsUpload` is `Failed` or `Skipped`. Do not parse it.
         transitions:
           type: array
           description: |
@@ -9881,6 +9986,14 @@ components:
             `streamUrl` in the response to this call. Available from the `sandbox` stage on, on the plans that may
             broadcast; any other plan gets `429`. It can be asked for **only when the run is started** (not added
             later), and it also turns `relay` on. See the "Live execution" guide, "A plain WebSocket stream of a run".
+        storeSignals:
+          type: boolean
+          default: false
+          description: |
+            Record the signals of each source you attach to this run into files you can download. Only for a run that
+            waits, one started with no source: with a source in `sources` it is `400`, and so is anything other than
+            `true` or `false`. It can be set **only when the run is started** and holds for every attachment of the
+            run. See the "Live execution" guide, "Recording the signals of an attachment".
         warmFrom:
           type: integer
           minimum: 0
@@ -10086,6 +10199,9 @@ components:
         relay:
           type: boolean
           description: Whether this run's signals are relayed over the WebSocket channel described in the "Live execution" guide. It is the value requested at start, in either stage.
+        storeSignals:
+          type: boolean
+          description: '`true` for a run started with `storeSignals`: each of its attachments records its signals. Absent otherwise.'
         startedAtMs:
           type: integer
           format: int64
@@ -10316,6 +10432,39 @@ components:
           type: string
         message:
           type: string
+    LiveSignalsUpload:
+      type: string
+      enum: [Done, Failed, Skipped, Deleted]
+      description: |
+        How the recording of an attachment's signals ended, on a run started with `storeSignals`. Absent while the
+        signals are still being recorded or the files written, and on a run that does not record.
+        `Done`: the files hold the recording. `Failed`: it could not be stored. `Skipped`: there was nothing to record,
+        or the recording was cut short because your storage was full, and then the files hold what had been recorded.
+        `Deleted`: you deleted the files.
+    LiveAttachmentSignals:
+      type: object
+      required: [attachmentId]
+      description: The recording of one attachment's signals.
+      properties:
+        attachmentId:
+          type: string
+        signalsUpload:
+          $ref: '#/components/schemas/LiveSignalsUpload'
+        signalCount:
+          type: integer
+          format: int64
+          description: The signals in the files. Present with `signalsUpload` `Done` or `Skipped`.
+        signalsUploadReason:
+          type: string
+          description: A sentence on why `signalsUpload` is `Failed` or `Skipped`. Do not parse it.
+        signalsEventsUrl:
+          type: string
+          format: uri
+          description: Where to download the events file, a Lastra file with every recorded signal that is not an `info`. Absent when there is none to download.
+        signalsSeriesUrl:
+          type: string
+          format: uri
+          description: Where to download the series file, a Lastra file with the recorded `info` signals. Absent when there is none to download.
     LiveInstrumentSource:
       type: object
       properties:
@@ -10345,6 +10494,15 @@ components:
         effectiveAtMs:
           type: integer
           format: int64
+        signalsUpload:
+          $ref: '#/components/schemas/LiveSignalsUpload'
+        signalCount:
+          type: integer
+          format: int64
+          description: The signals in the recording's files. Present with `signalsUpload` `Done` or `Skipped`.
+        signalsUploadReason:
+          type: string
+          description: A sentence on why `signalsUpload` is `Failed` or `Skipped`. Do not parse it.
     LiveInstrumentPaper:
       type: object
       description: What the run's paper trading closed in it.
