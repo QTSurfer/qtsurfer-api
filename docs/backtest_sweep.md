@@ -85,6 +85,61 @@ Applied identically to every trial in the sweep.
 | `buyFeeRate` / `sellFeeRate` | number ≥ 0 | — | override `feeRate` per side |
 | `feeLeg` | `RECEIVED` \| `QUOTE` \| `BASE` | `RECEIVED` | |
 | `percentAmountToLock` | number, 0 < n ≤ 100 | — | |
+| `emulator` | object `{kind, params}` | — | how orders are filled, see [Execution emulator](#execution-emulator) |
+
+#### Execution emulator
+
+Without `emulator`, an order fills at the signal price and pays the fee rates above, whatever its
+size. With it you choose how orders are filled. One emulator applies to every trial of the sweep,
+walk-forward included. `execute` and live paper trading do not take one, so a row of such a sweep
+cannot be reproduced with `execute`: ask the sweep for the curves you need
+([`equityCurve`](equity_curves.md#sweeps-select-retain-and-fetch-curves)).
+
+| `kind` | For | Fills |
+|---|---|---|
+| `classic` | any market | at the signal price, with a choice of fee model and slippage |
+| `amm` | DEX pools | against the pool: the larger the order, the worse its price; the pool's fees, in the quote asset |
+| `auto` | when you know the venue, not the details | `{venue: "cex"}` is `classic`; `{venue: "dex", protocol: "pumpCurve" \| "pumpSwap"}` is `amm` |
+
+With `amm`, or `auto` on a DEX, leave `feeRate`, `buyFeeRate`, `sellFeeRate` and `feeLeg` out: the
+pool sets the fees. A rate other than the default, or `feeLeg: BASE`, is `400`; the defaults are
+accepted and have no effect. `initialFunding` is in the quote asset and matters here, because the
+size of an order moves its price.
+
+```json
+"baseConfig": {"initialFunding": 1, "emulator": {"kind": "amm", "params": {"pool": "pumpCurve"}}}
+```
+
+The result carries `emulator` with every default filled in; sending it back repeats the execution.
+
+**`classic` parameters**
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `feeModel` | `fixed` | `fixed` (one rate per side) or `makerTaker` |
+| `buyFeeRate` / `sellFeeRate` | the run's rates | with `fixed` |
+| `makerRate` / `takerRate` | — | required with `makerTaker` |
+| `slippageBps` | `0` | basis points a fill moves against you |
+
+**`amm` parameters**
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `pool` | — (required) | `pumpCurve` (pump.fun's bonding curve), `pumpSwap`, or `constantProduct` |
+| `landing` | `worstOfNext` | where an order fills: the next bar's high for a buy and low for a sell; `nextOpen`, `nextClose`; or `immediate`, at the signal price |
+| `maxSlippagePct` | no limit | an order whose average price is worse than the signal's by more than this is refused and pays only the network fee |
+| `networkFee` | `0.000005` | fixed fee per order, in SOL |
+| `barPrice` | `average` | what a bar's close is: the average price of its last swap, or `spot` |
+| `barVolume` | `quoteVolume` | which column holds the SOL traded in the bar: `quoteVolume`; `volume`, for candles whose `volume` is the SOL amount; or `none`. Only with `barPrice: average` |
+| `graduation` | `refuse` | `pumpCurve` only: once the curve completes, `refuse` its orders or `continue` them as a PumpSwap pool |
+| `decimals` | `6` | token decimals |
+| `totalSupply` | pump.fun's | with the price, the market cap that picks the `pumpSwap` fee tier |
+| `curveFeeBps` | `125` | `pumpCurve` fee |
+| `feeTiers` | the program's tiers | `pumpSwap` fee by market cap in SOL, `fromMarketCap:bps,...`, ascending from 0 |
+| `poolK` / `virtualQuote` | what a pump.fun curve hands over | `pumpSwap` pool constant and virtual quote reserve |
+| `baseReserve` / `quoteReserve` / `feeBps` | reserves required, fee `0` | `constantProduct` only |
+
+The pool's price is rebuilt from each bar's price: no pool state is needed in the data.
 
 #### `equityCurve` — `EquityCurveRequest`
 
@@ -161,6 +216,7 @@ unadjusted ordering.
 | `truncated` | `true` only when the `ranked` view exceeds its display limit |
 | `leaderboard` | array of [`SweepRunRow`](#leaderboard-rows--sweeprunrow) |
 | `walkForward` | present only for a walk-forward sweep — see [below](#walk-forward-validation) |
+| `emulator` | the [execution emulator](#execution-emulator) as applied, only for a sweep that asked for one |
 | `state` | the same [`JobState`](backtest_execute.md#response--preparejobstate) shape a single execute's result carries — not a lookalike, the same type. See below for how it relates to `status` above |
 
 `state.status` is a **different vocabulary** from the sweep's own `status` field above (`New` /

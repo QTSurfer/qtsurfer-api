@@ -218,7 +218,9 @@ Without a retained sweep curve, reproduce the chosen trial with [`params` on a p
 `execute`](backtest_execute.md#executing-a-backtest) — pass the row's winning parameter values and
 the same `prepareJobId`, no recompile needed. This is an independent execution, not a replay of the
 sweep trial, but the two paths are pinned to agree on every leaderboard metric for the same vector.
-Treat a difference as a bug worth reporting.
+Treat a difference as a bug worth reporting. This path does not exist for a sweep submitted with an
+[execution emulator](backtest_sweep.md#execution-emulator), which `execute` does not take: ask that
+sweep to retain the curves.
 
 ## Live paper accounts
 

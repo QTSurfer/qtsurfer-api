@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.86
+  version: 0.128.87
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1820,7 +1820,10 @@ paths:
         The re-run is an independent execution rather than a replay of the sweep trial — the two
         paths do not share a simulator — but they are pinned to agree: one vector run both ways
         matches on every leaderboard metric, asserted as a regression test. Treat a difference as a
-        bug worth reporting, not as expected behaviour.
+        bug worth reporting, not as expected behaviour. A sweep submitted with
+        `baseConfig.emulator` is the exception: this endpoint does not take an emulator, so its rows
+        cannot be reproduced here. Take their curves from the sweep itself (`equityCurve` on
+        `executeSweep`).
 
         Optionally takes `baseConfig`, the same `SweepBaseConfig` shape `executeSweep` accepts —
         `initialFunding`, `feeRate`, `percentAmountToLock`, etc. — so the same object can be reused
@@ -1878,7 +1881,8 @@ paths:
                     (`initialFunding: 100`, `feeRate: 0.001`). `buyFeeRate`/`sellFeeRate`/`feeLeg`
                     are accepted for shape compatibility with a sweep's `baseConfig`, but this
                     endpoint has one fee-rate slot: a value that implies asymmetric buy/sell fees,
-                    or a non-default `feeLeg`, is rejected with `400`.
+                    or a non-default `feeLeg`, is rejected with `400`. `emulator` is not accepted
+                    by this endpoint: `400`.
                 params:
                   type: object
                   maxProperties: 64
@@ -7782,6 +7786,41 @@ components:
           exclusiveMinimum: 0
           maximum: 100
           description: Share of the account's funds each entry locks, in percent (0-100], never more than the balance that is free. Omitted, a backtest sizes every entry with everything available.
+        emulator:
+          $ref: '#/components/schemas/ExecutionEmulator'
+    ExecutionEmulator:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      description: |
+        How the orders of a backtest are filled. Omit it to keep the default execution: a fill at
+        the signal price with the fee rates of `baseConfig`. Accepted by `executeSweep` (walk-forward
+        included); `execute` refuses it with `400`.
+
+        - `classic`: the default execution with a choice of fee model and slippage.
+        - `amm`: orders are priced against a DEX pool, so their size moves the price they get. The
+          pool's own fees apply and are charged in the quote asset: leave `feeRate`, `buyFeeRate`,
+          `sellFeeRate` and `feeLeg` out (a rate other than the default, or `feeLeg: BASE`, is `400`;
+          the default values are accepted and have no effect).
+        - `auto`: picks one from the kind of venue. `venue: cex` is `classic`; `venue: dex` with a
+          `protocol` is `amm` for that pool, and the rules of `amm` apply.
+
+        An unknown kind, an unknown parameter or a value out of range is `400` naming it, before
+        anything runs. Amounts in `amm` parameters are in the quote asset (SOL) and whole tokens.
+        See the sweep guide for every parameter and its default.
+      properties:
+        kind:
+          type: string
+          description: "`classic`, `amm` or `auto`."
+          example: amm
+        params:
+          type: object
+          maxProperties: 64
+          additionalProperties: true
+          description: The parameters of that kind. Omitted ones take their defaults.
+          example:
+            pool: pumpCurve
+            maxSlippagePct: 3
     ExecuteSweepRequest:
       type: object
       required: [strategyId, sweep]
@@ -8238,6 +8277,14 @@ components:
         order:
           type: string
           enum: [ranked, natural]
+        emulator:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionEmulator'
+          description: |
+            The execution emulator the sweep's runs traded on, with its defaults filled in; for
+            `auto`, the one it picked. Present only for a sweep that asked for one, from the moment
+            its first run has finished. Sending it back as `baseConfig.emulator` repeats the
+            execution.
         ranking:
           type: string
           enum: [plateau, raw]
@@ -10035,6 +10082,7 @@ components:
       description: |
         Paper trading for this run: the same economics as a backtest's `baseConfig` (same fields,
         defaults and limits), plus `output` and `accounts`. An empty object takes every default.
+        `emulator` is not one of them: paper trading does not take an execution emulator.
         By default each quote currency the run trades gets its own simulated account, opened with
         `initialFunding` in that currency; with `accounts: instrument` each instrument gets one
         instead. Accounts are never added together. As returned on a run, the block is

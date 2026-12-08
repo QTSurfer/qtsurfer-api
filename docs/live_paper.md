@@ -38,7 +38,8 @@ POST /v1/strategy/6bsh31ikwkuivhtgcoa6s4/live
 ```
 
 The block takes the same economics as a backtest's `baseConfig`, with the same defaults and limits,
-so one object moves between a backtest and a live run unchanged:
+so one object moves between a backtest and a live run unchanged. The exception is
+[`emulator`](backtest_sweep.md#execution-emulator), which paper trading does not take:
 
 | field | default | meaning |
 |---|---|---|

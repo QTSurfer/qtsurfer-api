@@ -7,6 +7,12 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.87] — 2026-12-08
+
+### Added
+
+- Execution emulator for sweeps. `baseConfig.emulator` (`{kind, params}`) chooses how the orders of `executeSweep`, walk-forward included, are filled: `classic` (fee model and slippage), `amm` (priced against a DEX pool: pump.fun's bonding curve, PumpSwap or a constant-product pool, with the pool's own fees in the quote asset) or `auto` (picks one from the venue). The sweep result carries `emulator` as applied, with its defaults. Without it nothing changes. `execute` does not accept it and answers `400`, and live paper trading does not take one.
+
 ## [0.128.86] — 2026-12-05
 
 ### Added
