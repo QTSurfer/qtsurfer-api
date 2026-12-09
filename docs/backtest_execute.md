@@ -211,10 +211,9 @@ example, when you need the plain-backtest result alongside a sweep curve (see
 times with different `params`, and each response includes the curve under the same conditions as
 any other plain backtest. This is an independent execution rather than a replay of the sweep trial,
 but the two paths are pinned to agree on every leaderboard metric for the same vector. Treat a
-difference as a bug worth reporting, not as expected behaviour. A sweep submitted with an
-[`emulator`](backtest_sweep.md#execution-emulator) is the exception: this endpoint does not take
-one, so its rows cannot be reproduced here. Take their curves from the sweep itself
-([retention](equity_curves.md#sweeps-select-retain-and-fetch-curves)).
+difference as a bug worth reporting, not as expected behaviour. That holds for a sweep submitted
+with an [`emulator`](backtest_sweep.md#execution-emulator) too: send the same `baseConfig.emulator`
+and the row is reproduced.
 
 Optionally takes `baseConfig`: capital/fee/position-size overrides, the same
 [`SweepBaseConfig`](backtest_sweep.md#baseconfig--sweepbaseconfig) shape `executeSweep` accepts —
@@ -222,7 +221,17 @@ send the same object to either endpoint. This endpoint has one effective fee rat
 sweep's independent buy/sell legs: a `baseConfig` that resolves to different buy/sell rates, or
 sets a non-default `feeLeg`, is rejected with `400` instead of silently collapsed to one side. Omit
 it to run at the platform defaults (`initialFunding: 100`, `feeRate: 0.001`). An
-[`emulator`](backtest_sweep.md#execution-emulator) in `baseConfig` is not accepted here: `400`.
+[`emulator`](backtest_sweep.md#execution-emulator) in `baseConfig` chooses how the orders of the run
+are filled, the same object a sweep takes, and the result returns it with every default filled in.
+With `amm`, or `auto` on a DEX, the pool sets the fees: leave `feeRate`, `buyFeeRate` and
+`sellFeeRate` out (`400` otherwise).
+
+```json
+"baseConfig": {"initialFunding": 1, "emulator": {"kind": "amm", "params": {"pool": "pumpCurve"}}}
+```
+
+Orders that rest at the venue (a limit order, a stop, a market order an emulator lands on a later
+data point) are filled against the data that follows, as in a sweep.
 
 ### A strategy can end its backtest early
 
@@ -231,6 +240,13 @@ stops the backtest there: the data after that point is not read, `onDetach` is t
 what the strategy read. Its `state.completed` is the number of data points the strategy was given, below `state.size`: a run that ends this way is
 not partial and not failed. A backtest reads one instrument, so detaching it ends the run. A strategy that never detaches reads the whole range,
 as before. A strategy for a pump and its dump can take its profit, detach, and cost a backtest only what it read.
+
+An order the strategy left at the venue is not taken back by a detach: a sell placed in the same
+data point as the `detach`, or an order an emulator lands on a later point, still fills, and the run
+goes on reading, for the venue only, until nothing is pending. The strategy is not given those points
+and they do not count in `state.completed`. Whatever a run leaves open at the end of its data (a
+position, an order still resting) is reported as the notice `strategy.left-open-at-end`; nothing is
+filled that the data did not fill.
 
 ### Request body
 
@@ -297,6 +313,7 @@ plus `state.status`, not off "not 202 anymore".
 | `hostName`, `iops`, `strategyId`, `instrument` | always present. `strategyId` here is the **execution context id** (`strategy:<user>:<strategyId>`) — take the segment after the last `:` to get back the id you compiled with |
 | `pnlTotal`, `pnlTotalPercent`, `totalTrades`, `winRate`, `sharpeRatio`, `sortinoRatio`, `cagr`, `maxDrawdown`, `maxDrawdownPercent` | yield metrics — present once the strategy emitted at least one trade |
 | `equityCurve` | [`EquityCurveResult`](equity_curves.md) — present under the same condition as the yield metrics |
+| `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the run traded on, with every default filled in. Absent when the request named none |
 | `params` | the strategy properties this run was given, echoed back as sent. Absent when the request carried none — its presence is what distinguishes a parameterised run from one at the declared defaults |
 | `notices` | diagnostics the engine raised, each `{level, code, message, provenance: execute}`. **Absent means nothing was raised** — the one surface where silence is a real answer. Raised on failed/aborted runs too, and those are the most worth reading: a run with no trades often says why here |
 | `noticesTruncated` | how many notices were dropped past the cap of 50; absent when none were |

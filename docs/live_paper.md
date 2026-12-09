@@ -38,8 +38,8 @@ POST /v1/strategy/6bsh31ikwkuivhtgcoa6s4/live
 ```
 
 The block takes the same economics as a backtest's `baseConfig`, with the same defaults and limits,
-so one object moves between a backtest and a live run unchanged. The exception is
-[`emulator`](backtest_sweep.md#execution-emulator), which paper trading does not take:
+so one object moves between a backtest and a live run unchanged, `emulator` included
+([below](#execution-emulator)):
 
 | field | default | meaning |
 |---|---|---|
@@ -51,8 +51,59 @@ so one object moves between a backtest and a live run unchanged. The exception i
 | `output` | `separate` | `separate`, or `mix` to also write paper items into the run's signals (see [below](#output-separate-or-mix)). |
 | `accounts` | `currency` | `currency`: one shared account per quote currency. `instrument`: one isolated account per instrument, each with its own `initialFunding` (see [One account per instrument](#one-account-per-instrument)). |
 
+| `emulator` | none | How the accounts fill their orders: `{kind, params}`, the same object as a sweep's [`baseConfig.emulator`](backtest_sweep.md#execution-emulator). Omitted: the curve of a pool for a run on Solana pools, the default execution otherwise (see [below](#execution-emulator)). |
+
 The run's own `GET /strategy/{strategyId}/live` returns the block as accepted: `feeRate` resolved
 into `buyFeeRate`/`sellFeeRate`, defaults filled in, `feeLeg` upper-cased.
+
+### Execution emulator
+
+The default execution fills an order of a paper account at the signal price and charges the fee
+rates above, whatever its size: right for a liquid exchange pair, too kind for a DEX pool, where
+the size of an order moves the price it gets. So:
+
+- The emulator is optional. Without one the platform decides, **when each account opens**, from
+  what the run reads then. A run that reads **Solana tokens** through pump.fun's feed trades on
+  pump.fun's bonding curve, continuing as a PumpSwap pool if the curve completes, with each order
+  filled at once: the same as `{"kind": "amm", "params": {"pool": "pumpCurve", "graduation":
+  "continue", "landing": "immediate"}}`. A round trip costs several percent there, and a fraction
+  of a percent with the default execution: the pool's fee is 1.25% per side, and the size of the
+  order moves the price.
+- Anything else keeps the default execution: a run on an exchange, and a block that sets fees of
+  its own (`feeRate` other than the default, `buyFeeRate`, `sellFeeRate`, `feeLeg: BASE`). A run
+  started with no source decides when its first source is attached.
+- `{"kind": "auto"}` says the same as leaving it out, and its `params` are the pool's:
+  `{"kind": "auto", "params": {"maxSlippagePct": 2}}` is the curve with that limit on a pool run
+  and the default execution on an exchange. `protocol` names the pool (`pumpCurve`, the default,
+  or `pumpSwap`).
+- `{"kind": "classic"}` asks for the default execution on a pool.
+- An attachment can name the emulator of its own instruments, for a run started with
+  `paper.accounts: instrument`: `POST /live/{runId}/attachments` takes `emulator`, which wins over
+  the run's for the instruments of that source. See
+  [Attaching and detaching a source](live.md#attaching-and-detaching-a-source).
+- Anything else you name is what runs, whatever the run reads. Name the emulator and its
+  configuration when you need to be sure of it: the choice made without one can change.
+- With `emulator` the accounts fill their orders the way it says, the same one a sweep can take,
+  so a strategy can be measured in a backtest and run in paper on the same terms:
+
+```json
+"paper": {"initialFunding": 1, "emulator": {"kind": "amm", "params": {"pool": "pumpCurve", "graduation": "continue"}}}
+```
+
+- Every account of the run trades on its own instance of the emulator, fixed when the run starts.
+- An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) charges its fees in the quote
+  asset and brings its own. Leave `feeRate`, `buyFeeRate`, `sellFeeRate` and `feeLeg` out: the
+  default values are accepted and have no effect, and any other rate, or `feeLeg: BASE`, is `400`.
+  Amounts are in the quote asset of the pool, so `initialFunding` is a quantity of it.
+- `GET /strategy/{strategyId}/live` returns the block as you sent it, except that an emulator you
+  named is returned with every default filled in (`auto` with a `venue` as the kind it picked) and
+  `feeLeg` as `QUOTE` for a pool.
+- The `landing` parameter of `amm` says when an order fills: `immediate`, the default of the choice
+  made without an emulator, at once; `worstOfNext`, the default of `amm`, on the next data point, so a fill
+  appears one bar after the signal. An order that waits is lost if the strategy detaches before it
+  fills, or if the data ends first. An order the pool refuses (its price is past `maxSlippagePct`, or the
+  curve has graduated) is not reported: there is no fill and no trade for it.
+- An unknown kind or parameter, or a value out of range, is `400` naming it, before the run starts.
 
 **Sizing.** Without `percentAmountToLock`, each entry locks 10% of the account's funds, unless
 the strategy sets its own (`emitBuy(price, sizePercent)`, see [Sizing](qtscript.md#sizing)). A backtest defaults to all-in instead, but a live run trades several pairs
@@ -65,7 +116,7 @@ entry takes that share of the funds, and never more than the balance that is fre
 Anything invalid is a `400`, never silently adjusted:
 
 ```json
-{"code": 400, "message": "paper.slippage is not a known field (known: [initialFunding, feeRate, buyFeeRate, sellFeeRate, feeLeg, percentAmountToLock, output, accounts])"}
+{"code": 400, "message": "paper.slippage is not a known field (known: [initialFunding, feeRate, buyFeeRate, sellFeeRate, feeLeg, percentAmountToLock, output, accounts, emulator])"}
 {"code": 400, "message": "paper.initialFunding must be > 0"}
 {"code": 400, "message": "paper.output must be one of [separate, mix]"}
 {"code": 400, "message": "paper.accounts must be one of [currency, instrument]"}
