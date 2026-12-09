@@ -50,7 +50,6 @@ so one object moves between a backtest and a live run unchanged, `emulator` incl
 | `percentAmountToLock` | see below | Share of the account's funds each entry locks, in percent (0–100], never more than the balance that is free. |
 | `output` | `separate` | `separate`, or `mix` to also write paper items into the run's signals (see [below](#output-separate-or-mix)). |
 | `accounts` | `currency` | `currency`: one shared account per quote currency. `instrument`: one isolated account per instrument, each with its own `initialFunding` (see [One account per instrument](#one-account-per-instrument)). |
-
 | `emulator` | none | How the accounts fill their orders: `{kind, params}`, the same object as a sweep's [`baseConfig.emulator`](backtest_sweep.md#execution-emulator). Omitted: the curve of a pool for a run on Solana pools, the default execution otherwise (see [below](#execution-emulator)). |
 
 The run's own `GET /strategy/{strategyId}/live` returns the block as accepted: `feeRate` resolved
