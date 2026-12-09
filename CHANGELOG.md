@@ -7,6 +7,13 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.88] — 2026-12-09
+
+### Added
+
+- Execution emulator on `execute`. `baseConfig.emulator` (the same `{kind, params}` a sweep takes) chooses how the orders of a plain backtest are filled, and the result carries `emulator` as applied, with its defaults; a sweep row is reproduced by sending it back. An emulator that prices a pool sets its own fees: a `feeRate`, `buyFeeRate` or `sellFeeRate` other than the default is `400`. A plain backtest now also fills the orders that rest at the venue (limit, stop, an order an emulator lands on a later data point), keeps filling an order the strategy left when it detaches, and reports what it leaves open at the end of its data as the notice `strategy.left-open-at-end`.
+- Live paper trading chooses its execution emulator. `paper.emulator` (`{kind, params}`, the same object as a sweep's `baseConfig.emulator`) sets how the accounts of a live run fill their orders: `classic`, `amm` (priced against a DEX pool, with the pool's own fees in the quote asset) or `auto`. `GET /strategy/{strategyId}/live` returns it with every default filled in, and `feeLeg` as `QUOTE` for a pool. The emulator is optional: a paper block without one, or with `{"kind": "auto"}` and no `venue`, leaves the choice to the platform, which decides when each account opens from what the run reads then. A run that reads Solana tokens through pump.fun's feed trades on `amm` with `pool: pumpCurve`, `graduation: continue` and `landing: immediate`; an exchange, and a block that sets fees of its own, keep the default execution; a run started with no source decides when its first source is attached. `{"kind": "classic"}` asks for the default execution on a pool. An attachment can name the emulator of its own instruments, `emulator` in `POST /live/{runId}/attachments`, for a run started with `paper.accounts: instrument`; it is returned inside the `source` of the attachment. A pool emulator fills an order on a later data point and does not report an order the pool refuses. 0.128.87 said paper trading does not take an emulator; it does now.
+
 ## [0.128.87] — 2026-12-08
 
 ### Added

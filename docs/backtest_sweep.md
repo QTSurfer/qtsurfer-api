@@ -91,9 +91,9 @@ Applied identically to every trial in the sweep.
 
 Without `emulator`, an order fills at the signal price and pays the fee rates above, whatever its
 size. With it you choose how orders are filled. One emulator applies to every trial of the sweep,
-walk-forward included. `execute` and live paper trading do not take one, so a row of such a sweep
-cannot be reproduced with `execute`: ask the sweep for the curves you need
-([`equityCurve`](equity_curves.md#sweeps-select-retain-and-fetch-curves)).
+walk-forward included. [`execute`](backtest_execute.md#executing-a-backtest) takes the same object in
+its `baseConfig`, so a row of such a sweep is reproduced by sending it back. A live run takes it in
+its [`paper`](live_paper.md#execution-emulator) block.
 
 | `kind` | For | Fills |
 |---|---|---|

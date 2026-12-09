@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.87
+  version: 0.128.88
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1820,16 +1820,17 @@ paths:
         The re-run is an independent execution rather than a replay of the sweep trial — the two
         paths do not share a simulator — but they are pinned to agree: one vector run both ways
         matches on every leaderboard metric, asserted as a regression test. Treat a difference as a
-        bug worth reporting, not as expected behaviour. A sweep submitted with
-        `baseConfig.emulator` is the exception: this endpoint does not take an emulator, so its rows
-        cannot be reproduced here. Take their curves from the sweep itself (`equityCurve` on
-        `executeSweep`).
+        bug worth reporting, not as expected behaviour. That holds with an execution emulator too:
+        send the sweep's `baseConfig.emulator` (the sweep result returns it with every default
+        filled in) and the run reproduces the row.
 
         Optionally takes `baseConfig`, the same `SweepBaseConfig` shape `executeSweep` accepts —
         `initialFunding`, `feeRate`, `percentAmountToLock`, etc. — so the same object can be reused
         against either endpoint. This endpoint has one effective fee rate rather than a sweep's
         independent buy/sell legs: a `baseConfig` that resolves to different buy/sell rates, or sets
         a non-default `feeLeg`, is rejected with `400` rather than silently collapsed to one side.
+        With an `emulator` that prices a DEX pool (`amm`, or `auto` with `venue: dex`) the pool
+        sets the fees: leave `feeRate`, `buyFeeRate` and `sellFeeRate` out.
 
         Works unchanged for a dataset-backed prepare (`exchangeId: user`) — the request body is
         identical either way, since the instrument and range are recovered from `prepareJobId`.
@@ -1881,8 +1882,11 @@ paths:
                     (`initialFunding: 100`, `feeRate: 0.001`). `buyFeeRate`/`sellFeeRate`/`feeLeg`
                     are accepted for shape compatibility with a sweep's `baseConfig`, but this
                     endpoint has one fee-rate slot: a value that implies asymmetric buy/sell fees,
-                    or a non-default `feeLeg`, is rejected with `400`. `emulator` is not accepted
-                    by this endpoint: `400`.
+                    or a non-default `feeLeg`, is rejected with `400`. `emulator` chooses how the
+                    orders of the run are filled, exactly as in a sweep's `baseConfig`; the result
+                    returns it with every default filled in. An emulator that prices a pool
+                    charges its own fees in the quote asset, so a `feeRate`, `buyFeeRate` or
+                    `sellFeeRate` other than the default is `400` with one.
                 params:
                   type: object
                   maxProperties: 64
@@ -7795,7 +7799,7 @@ components:
       description: |
         How the orders of a backtest are filled. Omit it to keep the default execution: a fill at
         the signal price with the fee rates of `baseConfig`. Accepted by `executeSweep` (walk-forward
-        included); `execute` refuses it with `400`.
+        included) and by the `paper` block of a live run; `execute` refuses it with `400`.
 
         - `classic`: the default execution with a choice of fee model and slippage.
         - `amm`: orders are priced against a DEX pool, so their size moves the price they get. The
@@ -8609,6 +8613,12 @@ components:
               resampled: false
               differential: false
               outMode: ARRAY
+        emulator:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionEmulator'
+          description: >-
+            The execution emulator the run traded on, with every default filled in. Absent when the
+            request named none. Sending it back as `baseConfig.emulator` repeats the execution.
         params:
           type: object
           additionalProperties:
@@ -9825,6 +9835,11 @@ components:
       required: [venueType, exchange, segment, type, instruments]
       description: One market-data source a live run reads. A run starts with one, or none, and more can be attached afterwards on the same market feed (see `attachments`).
       properties:
+        emulator:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionEmulator'
+          readOnly: true
+          description: The emulator the attachment named for its paper account, with every default filled in. Absent when it named none; never in a source you send to start a run.
         venueType:
           type: string
           enum: [cex, dex]
@@ -9913,6 +9928,22 @@ components:
           type: string
           maxLength: 64
           description: A string of yours. Sending the same `ref` to the same run answers the attachment it already made instead of making another one.
+        emulator:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionEmulator'
+          description: |
+            How the paper account of the instruments of this source fills its orders, the same
+            object as `paper.emulator` of the run. It is for a run that started with
+            `paper.accounts: instrument`, where each instrument has an account of its own, and
+            `400` for any other: an account has one emulator, so with the accounts of a quote
+            shared the emulator is the one of `paper`. A run with no `paper` refuses it too, and so
+            does a pool emulator (`amm`, or `auto` with `venue: dex`) on a run whose `paper` sets
+            fees of its own. Checked as `paper.emulator` is: an unknown kind or parameter is `400`
+            naming it, and `{"kind": "auto"}` with no `venue` leaves the choice to the source.
+
+            It wins over the `paper.emulator` of the run for those instruments; an attachment that
+            names none leaves its account to the run. An attachment made by a signal-channel
+            notice carries none.
         resolveInstrument:
           type: boolean
           default: true
@@ -10082,7 +10113,7 @@ components:
       description: |
         Paper trading for this run: the same economics as a backtest's `baseConfig` (same fields,
         defaults and limits), plus `output` and `accounts`. An empty object takes every default.
-        `emulator` is not one of them: paper trading does not take an execution emulator.
+        `emulator` takes the same object as a sweep's `baseConfig`.
         By default each quote currency the run trades gets its own simulated account, opened with
         `initialFunding` in that currency; with `accounts: instrument` each instrument gets one
         instead. Accounts are never added together. As returned on a run, the block is
@@ -10147,6 +10178,39 @@ components:
             but less realistic, since a venue has one wallet per asset and not one per pair. It
             needs the instruments of the run named: a wildcard is refused, on every plan, at start and
             in every source attached afterwards.
+        emulator:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionEmulator'
+          description: |
+            How the paper accounts fill their orders, the same object a sweep takes in
+            `baseConfig.emulator`. Every account of the run trades on its own instance of it, fixed
+            when the run starts.
+
+            The emulator is optional, and without one the platform decides, when each account
+            opens, from what the run reads then. A run that reads Solana tokens through
+            pump.fun's feed trades on `amm` with `pool: pumpCurve`, `graduation: continue` and
+            `landing: immediate` (pump.fun's bonding curve, continuing as a PumpSwap pool if the
+            curve completes, an order filled at once), because the size of an order moves the
+            price it gets in a pool. Anything else keeps the default execution, a fill at the
+            signal price with the fee rates above: an exchange, and a block that sets fees of its
+            own. A run started with no source decides when its first source is attached.
+
+            `{"kind": "auto"}` with no `venue` says the same, and its `params` are the pool's
+            (`protocol` names the `pool`): they apply when the account is a pool's. Anything else
+            you name is what runs, and `{"kind": "classic"}` asks for the default execution on a
+            pool. Naming the emulator and its configuration is the way to be sure of what a run
+            trades on. The block is returned as you sent it.
+
+            An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) charges its fees in
+            the quote asset and brings its own: leave `feeRate`, `buyFeeRate`, `sellFeeRate` and
+            `feeLeg` out (the default values are accepted and have no effect; any other rate, or
+            `feeLeg: BASE`, is `400`). As returned on the run, a named emulator has every default
+            filled in, `auto` with a `venue` as the kind it picked, and `feeLeg` is `QUOTE` for a
+            pool.
+
+            Unlike the default execution, an order of such an emulator fills on a later data point
+            (its `landing` parameter), and an order the pool refuses is not reported: no fill and
+            no trade.
     UpdateLiveRequest:
       type: object
       properties:
