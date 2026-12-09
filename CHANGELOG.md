@@ -7,6 +7,10 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `emulator` row of the `paper` fields table in `docs/live_paper.md` was cut off from the table by a blank line, so it showed as loose text. It is part of the table again.
+
 ## [0.128.88] — 2026-12-09
 
 ### Added
