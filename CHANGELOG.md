@@ -7,6 +7,15 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.90] — 2026-12-10
+
+### Changed
+
+- A sweep and `/execute` whose `baseConfig.emulator` prices a pool (`amm`, or `auto` with `venue: dex`) and names no `landing` now land
+  an order on the close of the next bar (`nextClose`); before, it landed on the worst price of the next bar (`worstOfNext`), which made
+  almost every run look worse than it would trade. A `landing` you name is what runs, and the emulator returned with the result carries
+  the value that ran. A paper run is unchanged.
+
 ## [0.128.89] — 2026-12-10
 
 ### Changed

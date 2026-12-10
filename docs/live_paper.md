@@ -98,7 +98,7 @@ the size of an order moves the price it gets. So:
   named is returned with every default filled in (`auto` with a `venue` as the kind it picked) and
   `feeLeg` as `QUOTE` for a pool.
 - The `landing` parameter of `amm` says when an order fills: `immediate`, the default of the choice
-  made without an emulator, at once; `worstOfNext`, the default of `amm`, on the next data point, so a fill
+  made without an emulator, at once; `worstOfNext`, the default of `amm` in a paper run (a sweep and `/execute` default to `nextClose`), on the next data point, so a fill
   appears one bar after the signal. An order that waits is lost if the strategy detaches before it
   fills, or if the data ends first. An order the pool refuses (its price is past `maxSlippagePct`, or the
   curve has graduated) is not reported: there is no fill and no trade for it.
