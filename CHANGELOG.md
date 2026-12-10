@@ -7,6 +7,16 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.89] — 2026-12-10
+
+### Changed
+
+- `docs/qtscript.md` says how a body configures an order before emitting it: `createBuySignal`, `createSellSignal`, `BuySignal`, `SellSignal`, `MarketHintSignal` and `OrderKind` are in scope without an import, and an example of a limit entry with a protective stop.
+
+### Added
+
+- The orders the simulated venue refused are reported. A sweep row carries `refusedOrders` (`{reason, count, firstDetail}` per reason) when the venue refused any order of that run, and a plain backtest raises the notice `strategy.orders-refused`. Before, a run whose orders were all refused read like one that chose not to trade.
+
 ### Fixed
 
 - The `emulator` row of the `paper` fields table in `docs/live_paper.md` was cut off from the table by a blank line, so it showed as loose text. It is part of the table again.

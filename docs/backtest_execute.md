@@ -248,6 +248,10 @@ and they do not count in `state.completed`. Whatever a run leaves open at the en
 position, an order still resting) is reported as the notice `strategy.left-open-at-end`; nothing is
 filled that the data did not fill.
 
+The orders the simulated venue refused (an `amm` buy at a price the pool does not admit, for one) are reported as the notice
+`strategy.orders-refused`, with how many and why. A run whose only entry was refused would otherwise read like one that chose not to
+trade.
+
 ### Request body
 
 | Field | Type | Notes |

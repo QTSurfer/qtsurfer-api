@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.88
+  version: 0.128.89
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -8143,6 +8143,30 @@ components:
         runtimeMs:
           type: integer
           format: int64
+        refusedOrders:
+          type: array
+          description: >-
+            The orders the simulated venue refused during this run, one entry per reason. Present only
+            when it refused some: a vector with no trades whose row carries no `refusedOrders` chose
+            not to trade, and one that carries it had its orders refused (an `amm` buy at a price the
+            pool does not admit, for one). A refused order trades nothing and pays no fee here.
+          items:
+            type: object
+            required:
+              - reason
+              - count
+            properties:
+              reason:
+                type: string
+                description: The reason the venue gave, such as `VENUE_REJECTED` or `INSUFFICIENT_FUNDS`.
+              count:
+                type: integer
+                format: int64
+                minimum: 1
+                description: How many orders were refused for that reason.
+              firstDetail:
+                type: string
+                description: What the venue said about the first of them, for a person to read. Absent when it said nothing.
         equityCurve:
           allOf:
             - $ref: '#/components/schemas/EquityCurveResult'
