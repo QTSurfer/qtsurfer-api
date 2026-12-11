@@ -7,6 +7,13 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.91] — 2026-12-11
+
+### Changed
+
+- The `jobId` of a backtest (`/execute`) and of a sweep now depends on the engine that computes it: the same request after an engine
+  upgrade is a new job, computed again, instead of being answered with the earlier result.
+
 ## [0.128.90] — 2026-12-10
 
 ### Changed

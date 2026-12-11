@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.90
+  version: 0.128.91
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1812,10 +1812,10 @@ paths:
         backtest result with the curve included.
 
         The same request (same `prepareJobId`, `strategyId`, `storeSignals`, `equityCurve`,
-        `baseConfig`, `params`) always returns the same `jobId` (idempotent) — a request that omits
-        `equityCurve`, `baseConfig` or `params` dedupes exactly as it did before those fields
-        existed. Two different `params` vectors over one prepare are two different jobs, and `9`
-        and `9.0` are the same one.
+        `baseConfig`, `params`) returns the same `jobId` (idempotent) while the platform computes it
+        with the same engine; after an engine upgrade it is a new job, computed again. Two
+        different `params` vectors over one prepare are two different jobs, and `9` and `9.0` are
+        the same one.
 
         The re-run is an independent execution rather than a replay of the sweep trial — the two
         paths do not share a simulator — but they are pinned to agree: one vector run both ways
@@ -8468,7 +8468,8 @@ components:
       type: object
       description: |
         Response returned by async endpoints (`202 Accepted`). The `jobId` is deterministic for the
-        same input parameters — repeated calls with identical params return the same id.
+        same input parameters — repeated calls with identical params return the same id. The id of
+        a backtest or a sweep also changes when the platform's engine does.
       required:
         - jobId
       properties:
