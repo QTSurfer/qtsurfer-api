@@ -192,9 +192,9 @@ curl https://api.qtsurfer.net/v1/backtest/binance/ticker/prepare/$PREPARE_JOB_ID
 Runs the strategy identified by `strategyId` over the data from `prepareJobId`; instrument and
 date range are recovered from the prepare job, not sent again. Works unchanged for a
 dataset-backed prepare. Same `(prepareJobId, strategyId, storeSignals, equityCurve, baseConfig,
-params)` → same `jobId` (idempotent) — a request that omits `equityCurve`, `baseConfig` or `params`
-dedupes exactly as it did before those fields existed. Two different `params` vectors over one
-prepare are two different jobs, and `9` and `9.0` are the same one.
+params)` → same `jobId` (idempotent) while the platform computes it with the same engine; after an
+engine upgrade it is a new job, computed again. Two different `params` vectors over one prepare are
+two different jobs, and `9` and `9.0` are the same one.
 
 **A backtest runs over one instrument**: the one the prepare named, or the dataset's own. The strategy
 is fed that instrument's ticks and no other: `getInstruments()` lists only it, so another instrument
