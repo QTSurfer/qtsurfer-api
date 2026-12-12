@@ -33,6 +33,7 @@ curl https://api.qtsurfer.net/v1/account \
   "maxConcurrentImports": 1,
   "maxDatasets": 3,
   "maxCollections": 2,
+  "listingDelaySeconds": 3600,
   "maxDatasetBytes": 52428800,
   "maxTotalStorageBytes": 104857600,
   "_links": {
@@ -56,6 +57,7 @@ curl https://api.qtsurfer.net/v1/account \
 | `maxConcurrentImports` | maximum number of [dataset imports](datasets.md#importing-a-dataset-instead-of-uploading-one) your account may have in flight at once, queued or running, whether of an exchange's history or of a pool. A new import over it is refused with `429` until one has finished |
 | `maxDatasets` | maximum number of active [datasets](datasets.md) your tier allows |
 | `maxCollections` | maximum number of [dataset collections](datasets.md#collections) your plan lets you keep. A new one past it is refused with `429`, `reason: PLAN_LIMIT`. See [Collections by plan](datasets.md#collections-by-plan) |
+| `listingDelaySeconds` | how old, in seconds, an [exchange listing event](exchange_listings.md) has to be before your plan shows it; `0` shows it at once. See [The delay of your plan](exchange_listings.md#the-delay-of-your-plan) |
 | `maxDatasetBytes` | maximum size, in bytes, of a single dataset version **as stored** (the `bytes` of its ready version: for a CSV upload, the converted file, not the file you upload). See [Size limits](datasets.md#size-limits) |
 | `maxLiveInstrumentsPerRun` | maximum number of instruments one live run may read at once on your plan. Starting or attaching past it is refused, with a message that names the number. Absent when your plan sets no cap |
 | `maxTotalStorageBytes` | maximum combined storage, in bytes, across every dataset, strategy-execution signal, and registered strategy on your account — see below |

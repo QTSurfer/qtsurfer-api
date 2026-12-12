@@ -7,6 +7,13 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.93] — 2026-12-12
+
+### Added
+
+- `GET /listings/{exchangeId}` reads what happened to an exchange's instruments: first seen in its list, open for trading, halted, trading again, removed. Newest first, filtered by `segment`, `kind`, `symbol` and `sinceMs`, a page at a time through `_links.next`. An event is in the answer once it is as old as the delay of your plan, and the answer carries `delaySeconds` and `visibleUntilMs`. The new guide `docs/exchange_listings.md` has the events and how to follow an exchange.
+- `GET /account` carries `listingDelaySeconds`, the delay of your plan.
+
 ## [0.128.92] — 2026-12-11
 
 ### Fixed

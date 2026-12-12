@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.92
+  version: 0.128.93
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -200,6 +200,132 @@ paths:
                   liveSegments: [uniswap-v3]
         '403':
           $ref: '#/components/responses/InsufficientScope'
+      tags:
+        - Exchange
+  '/listings/{exchangeId}':
+    get:
+      operationId: listExchangeListings
+      summary: What happened to an exchange's instruments
+      description: |
+        The new listings of an exchange and what has happened to its instruments since: first seen in the
+        exchange's list, open for trading, halted, trading again, removed. One line of events, newest first, a page
+        at a time.
+
+        **Your plan sets how old an event has to be.** An event is in the answer once its time is at least your
+        plan's delay behind the clock. The answer says that delay (`delaySeconds`) and the last moment an event may
+        have to be in it (`visibleUntilMs`); an event after it is in no page and in no count, because the answer
+        has none. `GET /account` carries the same delay as `listingDelaySeconds`; it depends on your plan and may change, so read it
+        rather than assume it. See the **[exchange listings guide](https://github.com/QTSurfer/qtsurfer-api/blob/main/docs/exchange_listings.md)**.
+
+        **The time of an event is when the platform saw it**, `atMs`, in epoch milliseconds, never the exchange's
+        own. For an opening, `precisionMs` says how much earlier than `atMs` it may have opened. An event of an
+        instrument taken from the exchange's past has `origin: historical`; one the platform saw happen has
+        `origin: detected`.
+
+        **Follow an exchange by asking again.** An event is recorded a little after it happens, and the platform may
+        add events from an exchange's past, so a new event can carry a time older than the newest one you hold. Ask
+        with `sinceMs` a few minutes before the `atMs` of your newest event, and skip the events you already have: the
+        same `exchange`, `segment`, `symbol`, `kind` and `atMs`. An event that is not yet old enough for your plan is
+        in no answer until it is.
+
+        **Paging.** `_links.next` is present only when there is another page, and carries the cursor and every
+        filter of this request. A cursor that is not one this route gave is refused with `400`.
+
+        Available with the `exchanges:read` scope. An exchange the platform does not carry is refused with `400`,
+        as in `GET /exchange/{exchangeId}/instruments`.
+      parameters:
+        - name: exchangeId
+          in: path
+          required: true
+          description: ID of the exchange, as `GET /exchanges` lists it.
+          schema:
+            type: string
+            example: binance
+        - name: segment
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [spot, futures]
+          description: Keep the events of one segment. Omitted, every segment.
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Keep one or more kinds of event, comma-separated, from `listed`, `trading`, `halted`, `resumed` and `removed`. Omitted, every kind.
+        - name: symbol
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Keep the events of one instrument, by the symbol the exchange gives it (`ANTBUSDT`), matched exactly.
+        - name: sinceMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Keep the events at or after this moment (epoch ms). Omitted, as far back as the platform has them.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Continue from a previous page's `_links.next`.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+          description: Page size.
+      responses:
+        '200':
+          description: One page of events, newest first, with the delay of your plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExchangeListingPage'
+              example:
+                events:
+                  - exchange: binance
+                    segment: spot
+                    symbol: ANTBUSDT
+                    base: ANTB
+                    quote: USDT
+                    kind: trading
+                    atMs: 1795111200000
+                    precisionMs: 1000
+                    newBase: true
+                    origin: detected
+                  - exchange: binance
+                    segment: spot
+                    symbol: ANTBUSDT
+                    base: ANTB
+                    quote: USDT
+                    kind: listed
+                    atMs: 1795107600000
+                    newBase: true
+                    origin: detected
+                delaySeconds: 3600
+                visibleUntilMs: 1795111300000
+                _links:
+                  next:
+                    href: '/v1/listings/binance?limit=2&cursor=MTc5NTEwNzYwMDAwMHxzcG90fEFOVEJVU0RUfGxpc3RlZA'
+        '400':
+          description: '`exchangeId` is not an exchange the platform carries, or `segment`, `kind`, `sinceMs`, `limit` or `cursor` is malformed.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+      security:
+        - bearerAuth: []
       tags:
         - Exchange
   '/exchange/{exchangeId}/instruments':
@@ -7181,6 +7307,10 @@ components:
           type: integer
           description: "Maximum number of dataset collections your plan lets you keep. A new one past it is refused with `429` and `reason: PLAN_LIMIT`. The largest whole number means no limit of the plan; the platform's own limit still applies. The Datasets guide, \"Collections by plan\", lists them."
           example: 2
+        listingDelaySeconds:
+          type: integer
+          description: "How old, in seconds, an exchange listing event has to be before your plan shows it in `GET /listings/{exchangeId}`. `0` shows an event at once. It depends on your plan and may change. See the **[exchange listings guide](https://github.com/QTSurfer/qtsurfer-api/blob/main/docs/exchange_listings.md)**."
+          example: 3600
         maxDatasetBytes:
           type: integer
           format: int64
@@ -7377,6 +7507,68 @@ components:
           format: date-time
           description: If the instrument stopped producing this data type (delisted/inactive), the timestamp it went inactive. Optional — omitted while the instrument is active.
           example: "2026-06-30T12:00:00Z"
+    ExchangeListingPage:
+      type: object
+      required: [events, delaySeconds, visibleUntilMs]
+      description: One page of an exchange's listing events, newest first, held back by the delay of your plan.
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExchangeListingEvent'
+        delaySeconds:
+          type: integer
+          description: How old, in seconds, an event has to be before your plan shows it. `0` shows an event at once.
+          example: 3600
+        visibleUntilMs:
+          type: integer
+          format: int64
+          description: The last moment, epoch ms, an event may have to be in this answer, which is now less `delaySeconds`. An event of exactly that moment is in it.
+        _links:
+          $ref: '#/components/schemas/PublicLiveListLinks'
+    ExchangeListingEvent:
+      type: object
+      required: [exchange, segment, symbol, base, quote, kind, atMs, origin]
+      description: One thing that happened to an instrument of an exchange.
+      properties:
+        exchange:
+          type: string
+          example: binance
+        segment:
+          type: string
+          enum: [spot, futures]
+        symbol:
+          type: string
+          description: The symbol the exchange gives the instrument, as it reports it.
+          example: ANTBUSDT
+        base:
+          type: string
+          example: ANTB
+        quote:
+          type: string
+          example: USDT
+        kind:
+          type: string
+          enum: [listed, trading, halted, resumed, removed]
+          description: |
+            `listed`: first seen in the exchange's list. `trading`: first seen open for trading. `halted`: stopped
+            trading. `resumed`: trading again. `removed`: no longer in the exchange's list. An instrument seen already
+            open has a `listed` and a `trading` event at the same moment.
+        atMs:
+          type: integer
+          format: int64
+          description: When the platform saw it, epoch ms.
+        precisionMs:
+          type: integer
+          format: int64
+          description: How much earlier than `atMs` it may have happened. Absent when not known.
+        newBase:
+          type: boolean
+          description: On `listed` and `trading`, whether no other instrument of the base asset had been listed before. Absent when not known.
+        origin:
+          type: string
+          enum: [detected, historical]
+          description: '`detected`: the platform saw it happen. `historical`: taken from the exchange''s past, with no sighting of its own.'
     Exchange:
       description: Exchange service provider
       type: object
@@ -12083,6 +12275,7 @@ tags:
       **Key functionalities**:
       - Retrieve the list of available exchanges on the platform.
       - Get the instruments available on a specific exchange (currency pairs, assets, etc.).
+      - Read what happened to an exchange's instruments: new listings, halts, removals.
   - name: Backtesting
     description: |-
       The **backtest** endpoints enable users to test trading strategies based on historical data before applying them in real-time trading. This functionality is essential for traders who want
