@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.93
+  version: 0.128.94
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -8238,11 +8238,12 @@ components:
           format: int64
           description: >-
             Rough seconds remaining, extrapolated from the rate observed so far and assuming
-            nothing else competes for capacity. It can run long when a sweep spent part of its life
-            waiting to be retried, since that wait dilutes the observed rate. **Omitted, never zero, when it cannot be computed**: a sweep
-            with nothing finished yet has no rate to extrapolate from, and a zero would read as
-            "about to finish". Excludes queue wait entirely; `retrying` and `stalledSeconds` are
-            where that shows up.
+            nothing else competes for capacity. It is an estimate, not a countdown: it can be
+            short as well as long, most of all on its first figure and in the last seconds, and it
+            can run long when a sweep spent part of its life waiting to be retried.
+            **Omitted, never zero, when it cannot be computed**: early in a run there is no rate
+            to extrapolate from yet, and a zero would read as "about to finish". Excludes queue
+            wait entirely; `retrying` and `stalledSeconds` are where that shows up.
     SweepRunRow:
       type: object
       required:

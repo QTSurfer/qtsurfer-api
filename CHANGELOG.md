@@ -7,6 +7,13 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.94] — 2026-12-12
+
+### Changed
+
+- `etaSeconds` of a sweep can be short as well as long, and its description says so. A sweep without walk-forward is now
+  estimated from how fast its vectors are finishing, so its first figures are much lower than before.
+
 ## [0.128.93] — 2026-12-12
 
 ### Added

@@ -249,7 +249,7 @@ retrying, or not yet started.
 | `retrying` | units whose last attempt hit a transient error and are queued to retry — not a failure yet |
 | `notStarted` | units that haven't reported anything; persistent alongside a rising `stalledSeconds` is worth investigating |
 | `stalledSeconds` | seconds since anything last advanced; omitted on a finished sweep |
-| `etaSeconds` | rough seconds remaining; runs conservative (2–5× long) when part of the sweep spent time waiting to retry. Omitted, never `0`, when it can't be computed |
+| `etaSeconds` | rough seconds remaining. An estimate, not a countdown: it can be short as well as long, most of all on its first figure and in the last seconds, and long when part of the sweep spent time waiting to retry. Omitted, never `0`, when it can't be computed |
 
 #### Leaderboard rows — `SweepRunRow`
 
