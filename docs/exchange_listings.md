@@ -18,7 +18,7 @@ Each event is one thing the platform saw happen to one instrument.
 | `kind` | What it says |
 |---|---|
 | `listed` | The instrument was first seen in the exchange's list. It may not trade yet |
-| `trading` | The instrument was first seen open for trading. `precisionMs` says how much earlier than `atMs` it may have opened |
+| `trading` | The instrument was first seen open for trading. `precisionMs` says how far from `atMs` it may have opened (see the fields) |
 | `halted` | It stopped trading |
 | `resumed` | It trades again |
 | `removed` | It is no longer in the exchange's list |
@@ -30,8 +30,8 @@ An instrument that is already open the first time it is seen has a `listed` and 
 | `exchange`, `segment`, `symbol` | where it is. `symbol` is the one the exchange gives the instrument, as it reports it (`ANTBUSDT`); `segment` is `spot` or `futures` |
 | `base`, `quote` | the two assets of the pair |
 | `kind` | one of the kinds above |
-| `atMs` | when the platform saw it, in epoch milliseconds. It is never the exchange's own time |
-| `precisionMs` | how much earlier than `atMs` it may have happened. Absent when not known |
+| `atMs` | when the platform saw it, in epoch milliseconds. It is never the exchange's own time. A `historical` event has no sighting: its `atMs` is the open time of the instrument's first candle |
+| `precisionMs` | how far from `atMs` it may really have happened. A `detected` event may have happened up to this much **earlier**. A `historical` one may have happened up to this much **later**: the first trade can fall anywhere inside the first candle. Absent when not known |
 | `newBase` | on `listed` and `trading`: whether no other instrument of the base asset had been listed before. Absent when not known |
 | `origin` | `detected` when the platform saw it happen, `historical` when it was taken from the exchange's past and has no sighting of its own |
 

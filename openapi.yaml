@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.94
+  version: 0.128.95
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -218,9 +218,10 @@ paths:
         rather than assume it. See the **[exchange listings guide](https://github.com/QTSurfer/qtsurfer-api/blob/main/docs/exchange_listings.md)**.
 
         **The time of an event is when the platform saw it**, `atMs`, in epoch milliseconds, never the exchange's
-        own. For an opening, `precisionMs` says how much earlier than `atMs` it may have opened. An event of an
-        instrument taken from the exchange's past has `origin: historical`; one the platform saw happen has
-        `origin: detected`.
+        own. An event of an instrument taken from the exchange's past has `origin: historical`; one the platform
+        saw happen has `origin: detected`. `precisionMs` says how far from `atMs` it may really have happened: up to
+        that much earlier for a `detected` event, up to that much later for a `historical` one, whose `atMs` is the
+        open time of the instrument's first candle.
 
         **Follow an exchange by asking again.** An event is recorded a little after it happens, and the platform may
         add events from an exchange's past, so a new event can carry a time older than the newest one you hold. Ask
@@ -7557,11 +7558,11 @@ components:
         atMs:
           type: integer
           format: int64
-          description: When the platform saw it, epoch ms.
+          description: 'When the platform saw it, epoch ms. A `historical` event has no sighting: its `atMs` is the open time of the instrument''s first candle.'
         precisionMs:
           type: integer
           format: int64
-          description: How much earlier than `atMs` it may have happened. Absent when not known.
+          description: 'How far from `atMs` it may really have happened: up to this much earlier for a `detected` event, up to this much later for a `historical` one. Absent when not known.'
         newBase:
           type: boolean
           description: On `listed` and `trading`, whether no other instrument of the base asset had been listed before. Absent when not known.

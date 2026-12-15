@@ -7,6 +7,14 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.95] — 2026-12-15
+
+### Changed
+
+- `precisionMs` of an exchange listing event no longer says it is always "how much earlier" than `atMs`. For a `detected` event
+  it is how much earlier it may have happened; for a `historical` one, whose `atMs` is the open time of the instrument's first
+  candle, how much later. The guide and the schema descriptions of `atMs` and `precisionMs` say so. No field or value changed.
+
 ## [0.128.94] — 2026-12-12
 
 ### Changed
