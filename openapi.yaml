@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.97
+  version: 0.128.98
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -2040,6 +2040,10 @@ paths:
                     ema.fast.period: 9
                     ema.slow.period: 21
                     risk.pct: 0.5
+                offset:
+                  $ref: '#/components/schemas/LateAttachOffset'
+                attachDelay:
+                  $ref: '#/components/schemas/LateAttachDuration'
             example:
               prepareJobId: "13RBLGQlPnfDjO6wyKSX8i"
               strategyId: "6bsh31ikwkuivhtgcoa6s4"
@@ -8321,6 +8325,44 @@ components:
           $ref: '#/components/schemas/WalkForwardRequest'
         equityCurve:
           $ref: '#/components/schemas/EquityCurveRequest'
+        offset:
+          $ref: '#/components/schemas/LateAttachOffset'
+        attachDelay:
+          $ref: '#/components/schemas/LateAttachDuration'
+    LateAttachOffset:
+      type: string
+      description: |
+        Attach the strategy late, as live attaches it when a notice arrives: when the notice
+        arrives. Either a duration after the first data point of the prepared range, or an ISO-8601
+        date-time.
+
+        The strategy sees nothing before the first data point at or after
+        `first data point + offset + attachDelay` (or `offset + attachDelay` for a date-time), and
+        its `onAttach` runs on that point, with its time as the clock. A bar is delivered whole: the
+        first bar is the first one that opens at or after that instant.
+
+        A duration is numbers each followed by a unit (`d`, `h`, `m`, `s`, `ms`), the units from
+        largest to smallest and each at most once, with no spaces: `500ms`, `1000s`, `90m`, `1h30m`,
+        `2d`; at most `30d`. A date-time with no zone is UTC; a date without a time is not taken.
+
+        A date-time is checked against the data the prepare covers, a dataset's own span included:
+        one before the data starts is `400`. A late attach that falls after the data ends is `400`
+        when the range shows it, and otherwise a failed run saying where the attach fell and where
+        the data ended.
+
+        Omit it, or send `0s`, to attach on the first data point. Two spellings of one value
+        (`90m`, `1h30m`) are the same request.
+      examples: [10m, 1h30m, '2026-12-17T10:42:30Z']
+    LateAttachDuration:
+      type: string
+      pattern: '^(\d+d)?(\d+h)?(\d+m)?(\d+s)?(\d+ms)?$'
+      minLength: 2
+      default: 0s
+      description: |
+        The time from the notice (`offset`) to the first data point the strategy sees: live, what
+        it takes to attach a strategy after a notice. A duration as `offset` takes one: `0s`,
+        `500ms`, `2s`, `1m30s`. Adds to `offset`.
+      examples: [0s, 800ms, 2s]
     EquityCurveOptions:
       type: object
       description: >-
@@ -8432,6 +8474,14 @@ components:
           description: False when an identical sweep already exists and was not enqueued again.
         walkForward:
           $ref: '#/components/schemas/WalkForwardAccepted'
+        offset:
+          type: string
+          description: >-
+            The `offset` the sweep attaches at, in one spelling (`1h30m` for `90m`, a date-time in
+            UTC). Present only when the submit carried a late attach.
+        attachDelay:
+          type: string
+          description: The `attachDelay` the sweep attaches at, present with `offset`.
     WalkForwardAccepted:
       type: object
       description: >-
@@ -8822,6 +8872,20 @@ components:
             `auto`, the one it picked. Present only for a sweep that asked for one, from the moment
             its first run has finished. Sending it back as `baseConfig.emulator` repeats the
             execution.
+        offset:
+          type: string
+          description: >-
+            The `offset` the sweep attached at, in one spelling (`1h30m` for `90m`, a date-time in
+            UTC). Present only for a sweep with a late attach, once its data has been read.
+        attachDelay:
+          type: string
+          description: The `attachDelay` the sweep attached at, present with `offset`.
+        attachedAt:
+          type: integer
+          format: int64
+          description: >-
+            The instant the late attach resolved to, epoch milliseconds: the first data point the
+            strategy saw is the first at or after it. Present with `offset`.
         ranking:
           type: string
           enum: [plateau, raw]
@@ -9193,6 +9257,20 @@ components:
           description: >-
             The execution emulator the run traded on, with every default filled in. Absent when the
             request named none. Sending it back as `baseConfig.emulator` repeats the execution.
+        offset:
+          type: string
+          description: >-
+            The `offset` the run attached at, in one spelling (`1h30m` for `90m`, a date-time in
+            UTC). Present only for a run with a late attach.
+        attachDelay:
+          type: string
+          description: The `attachDelay` the run attached at, present with `offset`.
+        attachedAt:
+          type: integer
+          format: int64
+          description: >-
+            The instant the late attach resolved to, epoch milliseconds: the first data point the
+            strategy saw is the first at or after it. Present with `offset`.
         params:
           type: object
           additionalProperties:

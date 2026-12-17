@@ -252,6 +252,49 @@ The orders the simulated venue refused (an `amm` buy at a price the pool does no
 `strategy.orders-refused`, with how many and why. A run whose only entry was refused would otherwise read like one that chose not to
 trade.
 
+### Attaching late, as live does
+
+Live, a strategy attaches when a notice arrives (a listing, a new token a signal provider vouches
+for), and the notice arrives after the instrument was born. Replayed from its first row, a capture
+that starts at the birth shows the strategy a start it never sees live. `offset` and `attachDelay`
+move the attach to where live puts it:
+
+- `offset` is when the notice arrives: a duration after the first data point of the prepared range
+  (`10m`, `1h30m`), or an ISO-8601 date-time (`2026-12-17T10:42:30Z`, UTC when no zone is given)
+  when you know the instant.
+- `attachDelay` is the time from the notice to the first data point the strategy sees, `0s` by
+  default.
+
+They add up. The strategy sees nothing before the first data point at or after
+`first data point + offset + attachDelay` (`offset + attachDelay` for a date-time): `onAttach` runs on
+that point, with its time as the clock, and the data before it is neither given to the strategy nor
+shown to the simulated venue. A bar is delivered whole: the first bar is the first that opens at or
+after that instant, never one already open. The equity curve starts there too.
+
+A duration is numbers each followed by a unit (`d`, `h`, `m`, `s`, `ms`), the units from largest to
+smallest and each at most once, with no spaces: `500ms`, `1000s`, `90m`, `1h30m`, `2d`, at most `30d`.
+`90m` and `1h30m` are the same request. A date without a time is not taken.
+
+A date-time before the data starts (the prepared range, narrowed to a dataset's own span) is `400`, and
+so is a late attach past the end of the range. One the range cannot rule out but the data does (a
+capture that ends before its range) fails the job, saying where the attach fell and where the data
+ended: never a run of no trades that reads like a strategy that chose not to trade.
+
+The result says where the run attached: `offset` and `attachDelay` in one spelling, and `attachedAt`,
+the instant the attach resolved to in epoch milliseconds.
+
+A capture of a token from its first second, with a provider that vouches for tokens 6 to 14 minutes after
+their birth, is run once at each end of that window: the strategy has to survive the late one.
+
+```bash
+curl -X POST https://api.qtsurfer.net/v1/backtest/user/ticker/execute \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"prepareJobId":"5ikYAMIO...","strategyId":"2ul144qe9tlwzu5anhwvc6","offset":"14m","attachDelay":"2s"}'
+# → 202 {"jobId": "3hTq0Lm2..."}
+# results: {..., "offset": "14m", "attachDelay": "2s", "attachedAt": 1765967042000}
+```
+
 ### Request body
 
 | Field | Type | Notes |
@@ -262,6 +305,8 @@ trade.
 | `equityCurve` | [`EquityCurveOptions`](equity_curves.md#plain-backtests-choose-the-transform-on-submit) | optional — reshape the curve baked into `results.equityCurve` |
 | `baseConfig` | [`SweepBaseConfig`](backtest_sweep.md#baseconfig--sweepbaseconfig) | optional — capital/fee/position-size overrides, same shape `executeSweep` accepts. One effective fee rate: a value implying asymmetric buy/sell fees, or a non-default `feeLeg`, is `400` |
 | `params` | object | optional, at most 64 entries. Flat map of strategy property name → scalar (number, string or boolean). Keys are the `name` declared on `@StrategyProperty` (not necessarily the Java field it annotates) — `GET`/`POST /strategy` returns `declaredProperties` for the valid names. An unknown key fails the job rather than silently running at defaults. Omit a key to leave it at its default; `null` is not a value. Arrays are rejected — a list is a sweep axis, this endpoint runs exactly one vector. `strategyId`, `storeSignals`, `equityCurve`, `backtestEnabled`, `backtestFakeExecution` are reserved (they configure the job, not the strategy) |
+| `offset` | string | optional — attach late: a duration after the first data point (`10m`, `1h30m`) or an ISO-8601 date-time. See [attaching late](#attaching-late-as-live-does) |
+| `attachDelay` | string | optional, default `0s` — a duration from the notice to the first data point; adds to `offset` |
 
 ### Example
 

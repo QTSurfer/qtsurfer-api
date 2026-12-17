@@ -35,6 +35,8 @@ swept yet:
 | `storeSignals` | boolean | `false` | store signals for every trial; keep `false` for normal sweeps |
 | `shards` | integer ≥ 0 | `0` | requested horizontal shard count; `0` selects automatically |
 | `minTradeFloor` | integer ≥ 0 | `30` | trials below this trade count are flagged (`belowTradeFloor`) but stay in the results |
+| `offset` | string | — | attach every trial late: a duration after the first data point or an ISO-8601 date-time, as a [backtest](backtest_execute.md#attaching-late-as-live-does) takes it |
+| `attachDelay` | string | `0s` | a duration from the notice to the first data point; adds to `offset` |
 
 #### `sweep` — `SweepSpecRequest`
 
@@ -303,6 +305,14 @@ curl "https://api.qtsurfer.net/v1/backtest/binance/ticker/executeSweep/$PREPARE_
 ```
 
 Errors: `404` sweep not found or expired.
+
+### A sweep that attaches late
+
+With `offset` (and `attachDelay`), every trial attaches where a [backtest](backtest_execute.md#attaching-late-as-live-does)
+with the same fields would: on the first data point at or after the attach, nothing before it seen. Every trial of one sweep
+attaches at the same point. With `walkForward`, the folds split the data from the attach on. The submit echoes `offset` and
+`attachDelay` in one spelling; the result adds `attachedAt` (epoch milliseconds) once the data has been read. A sweep is
+one late attach: to compare two, submit one sweep each; the same grid at two offsets is two sweeps, not one.
 
 ### A strategy that detaches
 

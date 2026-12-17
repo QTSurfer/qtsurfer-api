@@ -7,6 +7,19 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.98] — 2026-12-17
+
+### Added
+
+- A backtest and a sweep can attach the strategy late, as live attaches it when a notice arrives: `offset`
+  (a duration after the first data point, such as `10m` or `1h30m`, or an ISO-8601 date-time) and
+  `attachDelay` (a duration, `0s` by default), which add up. The strategy sees nothing before the first data
+  point at or after the attach, and `onAttach` runs on that point. A bar is delivered whole.
+- The result of such a backtest, and of such a sweep, says where it attached: `offset`, `attachDelay` and
+  `attachedAt` (epoch milliseconds). The submit of a sweep echoes `offset` and `attachDelay`.
+- A late attach before the data starts or past its end is `400`; one the data rules out, but not its range,
+  fails the run saying where the attach fell and where the data ended.
+
 ## [0.128.97] — 2026-12-17
 
 ### Added
