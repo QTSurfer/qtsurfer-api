@@ -205,7 +205,9 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
       "totalTrades": 1, "winCount": 0, "lossCount": 1, "winRate": 0.0,
       "pnlTotal": -0.41, "pnlTotalPercent": -0.041,
       "sharpeRatio": null, "sortinoRatio": null, "cagr": -0.00041,
-      "maxDrawdown": 0.41, "maxDrawdownPercent": 0.041
+      "maxDrawdown": 0.41, "maxDrawdownPercent": 0.041,
+      "grossProfit": 0.0, "grossLoss": 0.41, "averageLoss": 0.41, "profitFactor": 0.0,
+      "expectancy": -0.41, "recoveryFactor": -1.0
     }
   }]
 }
@@ -225,7 +227,10 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
 The KPIs use the backtest's units: `winRate` and `cagr` are ratios (`0.15` = 15%);
 `pnlTotalPercent` and `maxDrawdownPercent` are percentages (0–100 scale); `sharpeRatio` and
 `sortinoRatio` are per trade, not annualised, and `null` until there are enough trades to compute
-them.
+them. The trade outcome (`grossProfit`, `grossLoss`, `averageWin`, `averageLoss`, `payoffRatio`,
+`profitFactor`, `expectancy`, `recoveryFactor`) follows the
+[backtest's rules](backtest_execute.md): a ratio that cannot be defined is absent. In the example, no
+trade won, so there is no `averageWin` and no `payoffRatio`.
 
 ### Per instrument
 
@@ -341,6 +346,7 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/summary?windows=24h
     "equity": 1000.44, "realisedPnl": -0.41, "unrealisedPnl": 0.85, "totalPnl": 0.44,
     "realisedPnlPct": -0.041, "totalPnlPct": 0.044,
     "trades": 1, "wins": 0, "losses": 1, "winRate": 0.0,
+    "grossProfit": 0.0, "grossLoss": 0.41, "averageLoss": 0.41, "profitFactor": 0.0, "expectancy": -0.41,
     "openPositions": 1, "openCost": 160.0, "asOfMs": 1758330120000,
     "equityKind": "mark", "equityAtMs": 1758330120000, "kpi": {"totalTrades": 1, "winCount": 0, "lossCount": 1},
     "pnl": {"24h": {"fromMs": 1758243720000, "realisedPnl": -0.41, "trades": 1, "totalPnl": 0.44}}
@@ -359,6 +365,7 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/summary?windows=24h
 | `winRate` | `wins` over `wins` plus `losses`, a ratio. |
 | `openPositions`, `openCost` | The positions held now and what they cost. |
 | `asOfMs` | Market time of the latest trade or mark of the accounts. |
+| `grossProfit`, `grossLoss`, `averageWin`, `averageLoss`, `payoffRatio`, `profitFactor`, `expectancy` | The trade outcome of the closed trades of every account added: the two gross sums add, and the ratios are computed again on the sums, never averaged. A ratio that cannot be defined (no win, no loss, nothing lost, no trade) is absent. There is no `recoveryFactor`: it needs a drawdown, and drawdowns do not add. |
 | `kpi`, `equityKind`, `equityAtMs` | Only when the total is one shared account: that account's own. Ratios such as Sharpe, Sortino, CAGR or drawdown do not add up, so a total of several accounts has none. |
 
 **Over a window.** `windows` (any of `1h`, `4h`, `24h`, `7d`, `30d`, comma separated) gives each total
@@ -693,7 +700,7 @@ and `partial: true` when a value is missing.
 |---|---|
 | `run` (default) | `groups`: `runId`, `strategyId`, `name`, `state`, `accountMode`, `totals`, one per run. |
 | `strategy` | `groups`: `strategyId`, `runs`, `totals`, the accounts of a strategy's runs added. |
-| `instrument` | `instruments`: `currency`, `instrument`, `runs`, `trades`, `wins`, `losses`, `winRate`, `realisedPnl`, `unrealisedPnl`, `totalPnl`, an instrument added across every run selected. |
+| `instrument` | `instruments`: `currency`, `instrument`, `runs`, `trades`, `wins`, `losses`, `winRate`, the trade outcome (`grossProfit` to `expectancy`, as in the totals), `realisedPnl`, `unrealisedPnl`, `totalPnl`, an instrument added across every run selected. |
 
 `limit` counts the groups (or items) answered and `_links.next` is there only while something is left, so
 no page is empty. Each run of `GET /live` also carries `paper`, the first of its totals.

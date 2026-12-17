@@ -316,6 +316,7 @@ plus `state.status`, not off "not 202 anymore".
 |---|---|
 | `hostName`, `iops`, `strategyId`, `instrument` | always present. `strategyId` here is the **execution context id** (`strategy:<user>:<strategyId>`) — take the segment after the last `:` to get back the id you compiled with |
 | `pnlTotal`, `pnlTotalPercent`, `totalTrades`, `winRate`, `sharpeRatio`, `sortinoRatio`, `cagr`, `maxDrawdown`, `maxDrawdownPercent` | yield metrics — present once the strategy emitted at least one trade |
+| `grossProfit`, `grossLoss`, `averageWin`, `averageLoss`, `payoffRatio`, `profitFactor`, `expectancy`, `recoveryFactor` | trade outcome — present under the same condition. A trade above zero is a win; any other trade, a trade of zero included, is a loss. `grossLoss` is a positive amount. `profitFactor` = `grossProfit` / `grossLoss`, `payoffRatio` = `averageWin` / `averageLoss`, `expectancy` = average PnL per trade, `recoveryFactor` = `pnlTotal` / `maxDrawdown`. A ratio that cannot be defined (no win, no loss, nothing lost, an equity that never fell) is absent, never 0 |
 | `equityCurve` | [`EquityCurveResult`](equity_curves.md) — present under the same condition as the yield metrics |
 | `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the run traded on, with every default filled in. Absent when the request named none |
 | `params` | the strategy properties this run was given, echoed back as sent. Absent when the request carried none — its presence is what distinguishes a parameterised run from one at the declared defaults |
@@ -336,7 +337,10 @@ curl https://api.qtsurfer.net/v1/backtest/binance/ticker/execute/$EXECUTE_JOB_ID
   "results": {
     "pnlTotal": 42.75, "pnlTotalPercent": 2.25, "totalTrades": 156, "winRate": 0.5833,
     "sharpeRatio": 1.245, "sortinoRatio": 1.872, "cagr": 0.1534,
-    "maxDrawdown": 12.50, "maxDrawdownPercent": 8.75, "iops": 123956.53,
+    "maxDrawdown": 12.50, "maxDrawdownPercent": 8.75,
+    "grossProfit": 118.25, "grossLoss": 75.50, "averageWin": 1.2995, "averageLoss": 1.1615,
+    "payoffRatio": 1.1188, "profitFactor": 1.5662, "expectancy": 0.2740, "recoveryFactor": 3.42,
+    "iops": 123956.53,
     "equityCurve": {
       "points": [
         {"timestamp": 1700000000000, "equity": 100.0},

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.96
+  version: 0.128.97
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -8605,6 +8605,46 @@ components:
           type: number
           format: double
           description: Same units as `winRate` on the single-run result — a fraction, 0.0-1.0 (a rate, not a percent).
+        grossProfit:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of the winning trades (PnL above zero).
+        grossLoss:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of every other trade, as a positive amount. A trade of zero counts as a loss of nothing.
+        averageWin:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over the winning trades. Absent when no trade won.
+        averageLoss:
+          type: number
+          format: double
+          description: >-
+            `grossLoss` over the losing trades, trades of zero included. Absent when no trade lost.
+        payoffRatio:
+          type: number
+          format: double
+          description: >-
+            `averageWin` over `averageLoss`. Absent when either is absent or `grossLoss` is 0.
+        profitFactor:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over `grossLoss`; 0 when every trade lost. Absent when `grossLoss` is 0 (nothing was lost).
+        expectancy:
+          type: number
+          format: double
+          description: >-
+            Average PnL per trade: `grossProfit` minus `grossLoss`, over the trades. Absent when there is no trade.
+        recoveryFactor:
+          type: number
+          format: double
+          description: >-
+            `pnl` over `the maximum absolute drawdown`. Absent when the equity never fell.
         belowTradeFloor:
           type: boolean
         aborted:
@@ -9083,6 +9123,46 @@ components:
           format: double
           description: Maximum percentage drawdown from peak equity
           example: 8.75
+        grossProfit:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of the winning trades (PnL above zero), in the output currency.
+        grossLoss:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of every other trade, as a positive amount. A trade of zero counts as a loss of nothing.
+        averageWin:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over the winning trades. Absent when no trade won.
+        averageLoss:
+          type: number
+          format: double
+          description: >-
+            `grossLoss` over the losing trades, trades of zero included. Absent when no trade lost.
+        payoffRatio:
+          type: number
+          format: double
+          description: >-
+            `averageWin` over `averageLoss`. Absent when either is absent or `grossLoss` is 0.
+        profitFactor:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over `grossLoss`; 0 when every trade lost. Absent when `grossLoss` is 0 (nothing was lost).
+        expectancy:
+          type: number
+          format: double
+          description: >-
+            Average PnL per trade: `grossProfit` minus `grossLoss`, over the trades. Absent when there is no trade.
+        recoveryFactor:
+          type: number
+          format: double
+          description: >-
+            `pnlTotal` over `maxDrawdown`. Absent when the equity never fell.
         equityCurve:
           allOf:
             - $ref: '#/components/schemas/EquityCurveResult'
@@ -11506,6 +11586,46 @@ components:
           type: number
           format: double
           description: Percent (0-100 scale).
+        grossProfit:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of the winning trades (PnL above zero), in the output currency.
+        grossLoss:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of every other trade, as a positive amount. A trade of zero counts as a loss of nothing.
+        averageWin:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over the winning trades. Absent when no trade won.
+        averageLoss:
+          type: number
+          format: double
+          description: >-
+            `grossLoss` over the losing trades, trades of zero included. Absent when no trade lost.
+        payoffRatio:
+          type: number
+          format: double
+          description: >-
+            `averageWin` over `averageLoss`. Absent when either is absent or `grossLoss` is 0.
+        profitFactor:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over `grossLoss`; 0 when every trade lost. Absent when `grossLoss` is 0 (nothing was lost).
+        expectancy:
+          type: number
+          format: double
+          description: >-
+            Average PnL per trade: `grossProfit` minus `grossLoss`, over the trades. Absent when there is no trade.
+        recoveryFactor:
+          type: number
+          format: double
+          description: >-
+            `pnlTotal` over `maxDrawdown`. Absent when the equity never fell.
     LivePaperEquityCurve:
       description: >-
         One paper account's equity curve: the API's one equity curve (`EquityCurveResult`,
@@ -11598,7 +11718,9 @@ components:
       required: [currency, accounts, capitalAllocated, equity, realisedPnl, trades, wins, losses, openPositions, openCost]
       description: >-
         One quote currency's total over the accounts it adds up. Amounts are added; ratios that do
-        not add are given only for one shared account (`kpi`).
+        not add are given only for one shared account (`kpi`). The trade-outcome figures
+        (`grossProfit` to `expectancy`) are computed on the closed trades of every account added,
+        the ratios on the sums, never averaged.
       properties:
         currency:
           type: string
@@ -11646,6 +11768,41 @@ components:
           type: number
           format: double
           description: '`wins` over `wins` plus `losses`, a ratio.'
+        grossProfit:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of the winning trades (PnL above zero), in the output currency.
+        grossLoss:
+          type: number
+          format: double
+          description: >-
+            Sum of the PnL of every other trade, as a positive amount. A trade of zero counts as a loss of nothing.
+        averageWin:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over the winning trades. Absent when no trade won.
+        averageLoss:
+          type: number
+          format: double
+          description: >-
+            `grossLoss` over the losing trades, trades of zero included. Absent when no trade lost.
+        payoffRatio:
+          type: number
+          format: double
+          description: >-
+            `averageWin` over `averageLoss`. Absent when either is absent or `grossLoss` is 0.
+        profitFactor:
+          type: number
+          format: double
+          description: >-
+            `grossProfit` over `grossLoss`; 0 when every trade lost. Absent when `grossLoss` is 0 (nothing was lost).
+        expectancy:
+          type: number
+          format: double
+          description: >-
+            Average PnL per trade: `grossProfit` minus `grossLoss`, over the trades. Absent when there is no trade.
         openPositions:
           type: integer
           format: int64
@@ -11845,6 +12002,41 @@ components:
               winRate:
                 type: number
                 format: double
+              grossProfit:
+                type: number
+                format: double
+                description: >-
+                  Sum of the PnL of the winning trades (PnL above zero), in the output currency.
+              grossLoss:
+                type: number
+                format: double
+                description: >-
+                  Sum of the PnL of every other trade, as a positive amount. A trade of zero counts as a loss of nothing.
+              averageWin:
+                type: number
+                format: double
+                description: >-
+                  `grossProfit` over the winning trades. Absent when no trade won.
+              averageLoss:
+                type: number
+                format: double
+                description: >-
+                  `grossLoss` over the losing trades, trades of zero included. Absent when no trade lost.
+              payoffRatio:
+                type: number
+                format: double
+                description: >-
+                  `averageWin` over `averageLoss`. Absent when either is absent or `grossLoss` is 0.
+              profitFactor:
+                type: number
+                format: double
+                description: >-
+                  `grossProfit` over `grossLoss`; 0 when every trade lost. Absent when `grossLoss` is 0 (nothing was lost).
+              expectancy:
+                type: number
+                format: double
+                description: >-
+                  Average PnL per trade: `grossProfit` minus `grossLoss`, over the trades. Absent when there is no trade.
               realisedPnl:
                 type: number
                 format: double

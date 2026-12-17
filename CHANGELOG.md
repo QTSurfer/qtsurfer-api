@@ -7,6 +7,21 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.97] — 2026-12-17
+
+### Added
+
+- The trade outcome of a strategy, next to its other KPIs: `grossProfit` and `grossLoss` (the PnL of the
+  winning trades, and of every other trade as a positive amount), `averageWin`, `averageLoss`,
+  `payoffRatio` (`averageWin` / `averageLoss`), `profitFactor` (`grossProfit` / `grossLoss`), `expectancy`
+  (average PnL per trade) and `recoveryFactor` (net PnL / maximum drawdown). A trade of zero counts as a
+  loss of nothing. A ratio that cannot be defined (no win, no loss, nothing lost, no trade, an equity that
+  never fell) is absent, never 0.
+- In a backtest's `results`, in each row of a sweep's leaderboard, and in a paper account's `kpi`.
+- In the paper totals of `GET /live/{runId}/paper/summary` and `GET /live/paper/summary` (every `groupBy`),
+  over the closed trades of every account added: the gross sums add and the ratios are computed again on
+  them. There is no `recoveryFactor` in a total, since drawdowns do not add.
+
 ## [0.128.96] — 2026-12-16
 
 ### Added
