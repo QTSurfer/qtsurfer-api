@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.95
+  version: 0.128.96
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -3775,14 +3775,14 @@ paths:
         Your paper runs' totals per quote currency, grouped by `run` (the default), `strategy` (the
         accounts of a strategy's runs added) or `instrument` (an instrument added across runs), with
         the rules of `GET /live/{runId}/paper/summary`: never across currencies, ratios that do not
-        add left out, `partial: true` when a value is missing. `groupBy=instrument` reads every
-        run's trades, so it takes fewer runs per request: more is a `400` asking to narrow it with
-        the filters.
+        add left out, `partial: true` when a value is missing. `groupBy=instrument` covers every run
+        the filters select, however many.
 
         Filters: `runId`, `strategyId`, `state`, `sinceMs` (runs started at or after it) and
-        `currency`. A run that has not opened a paper account yet is not listed. Paged with `limit`
-        and `_links.next`. The answer carries an `ETag`; sent back in `If-None-Match` it gets `304`
-        while nothing changed.
+        `currency`. Only runs with a paper account (in `currency`, when it is given) are counted and
+        listed, so `limit` counts the groups or items answered, no page is empty, and `_links.next`
+        is there only while something is left. The answer carries an `ETag`; sent back in
+        `If-None-Match` it gets `304` while nothing changed.
       parameters:
         - name: If-None-Match
           in: header
@@ -3882,7 +3882,282 @@ paths:
                 type: string
         '400':
           description: >-
-            `groupBy`, `limit`, `cursor` or `sinceMs` is not valid, or `groupBy=instrument` matches more runs than one request reads (narrow it with the filters).
+            `groupBy`, `limit`, `cursor` or `sinceMs` is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/paper/accounts':
+    get:
+      operationId: getLivePaperAccounts
+      summary: Read the accounts of your paper runs
+      description: |
+        Every paper account of your runs, one entry per account, with the filters of
+        `GET /live/paper/summary`. An entry is what an account of `GET /live/{runId}/paper` says
+        (funding, equity, realised and unrealised PnL, trades, gaps and its KPIs) and the run it
+        belongs to. Its open positions and its breakdown per instrument stay in the run's own read.
+
+        Runs come newest first and each run's accounts in their order. Paged with `limit` and
+        `_links.next`; the cursor is a position, so a run started while you page does not move the
+        next page. A cursor whose run no longer matches the filters (its state changed under
+        `state`) is a `400`: start again without it. The answer carries an `ETag`; sent back in
+        `If-None-Match` it gets `304` while nothing changed.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
+        - name: runId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: One or more run ids, comma separated.
+        - name: strategyId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            example: RUNNING
+        - name: sinceMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Only runs started at or after this time (epoch ms).
+        - name: currency
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Only the accounts in this quote currency.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+          description: Page size, in accounts.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of accounts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivePaperAccountList'
+              example:
+                accounts:
+                  - runId: 6TzAPiPpsOWwBLdLBZCxwH
+                    strategyId: 0dyfzg599rfwngikrosiw2
+                    name: EMA cross
+                    state: RUNNING
+                    accountMode: currency
+                    currency: USDT
+                    initialFunding: 1000
+                    equity: 1000.44
+                    equityAtMs: 1758330120000
+                    equityKind: mark
+                    realisedPnl: -0.41
+                    unrealisedPnl: 0.85
+                    totalPnl: 0.44
+                    trades: 1
+                    gaps: 0
+                _links:
+                  next:
+                    href: /v1/live/paper/accounts?limit=50&cursor=eyJydW4iOiI2VHpB...
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '400':
+          description: '`limit`, `cursor` or `sinceMs` is not valid, or the cursor''s run no longer matches the filters.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+      security:
+        - bearerAuth: []
+      tags:
+        - Live Execution
+  '/live/paper/equity':
+    get:
+      operationId: getLivePaperCurvesAcrossRuns
+      summary: Read the curves of your paper runs
+      description: |
+        The curves of your paper runs in one read, with the filters of `GET /live/paper/summary`.
+
+        - `groupBy=currency` (the default): per quote currency, the PnL of every account in it added
+          on the platform's grid of `interval` (`1h` or `1d`, aligned to UTC), each interval as in
+          `GET /live/{runId}/paper/pnl`. Accounts are added by their PnL, never by their equity: a run
+          that starts later adds nothing until it has gained or lost. `initialFunding` is the funding
+          of the accounts added, for whoever wants an equity line. `fromMs` and `untilMs` bound the
+          grid; by default it ends just after the latest point and starts a while before, never
+          before the first run selected started. More intervals than one request holds, or too many
+          accounts over too many intervals, is a `400`: narrow it.
+        - `groupBy=account`: one small curve per account, its equity at no more than `points` points
+          (`[epochMs, equity]`, oldest first, the last one the account's latest), paged as
+          `GET /live/paper/accounts` is: same order, same cursor.
+
+        The answer carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing
+        changed.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
+        - name: groupBy
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [currency, account]
+            default: currency
+        - name: runId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: One or more run ids, comma separated.
+        - name: strategyId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            example: RUNNING
+        - name: sinceMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Only runs started at or after this time (epoch ms).
+        - name: currency
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Only the accounts in this quote currency.
+        - name: interval
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [1h, 1d]
+            default: 1h
+          description: With `groupBy=currency`, the length of an interval of the grid.
+        - name: fromMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: With `groupBy=currency`, where the grid starts (epoch ms).
+        - name: untilMs
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: With `groupBy=currency`, where the grid ends (epoch ms).
+        - name: points
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 2
+            maximum: 200
+            default: 50
+          description: With `groupBy=account`, the most points of each curve.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+          description: With `groupBy=account`, page size, in accounts.
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: With `groupBy=account`, the position of the next page.
+      responses:
+        '200':
+          description: The curves
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivePaperCurvesAcrossRuns'
+              example:
+                groupBy: currency
+                interval: 1h
+                asOfMs: 1758330120000
+                curves:
+                  - currency: USDT
+                    runs: 3
+                    accounts: 3
+                    initialFunding: 3000
+                    buckets:
+                      - {fromMs: 1758326400000, realisedPnl: 0.0, closedTrades: 0, wins: 0, losses: 0, totalPnlAtEnd: 1.2}
+                      - {fromMs: 1758330000000, realisedPnl: -0.41, closedTrades: 1, wins: 0, losses: 1, totalPnlAtEnd: 0.44}
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
+        '400':
+          description: >-
+            `groupBy`, `interval`, `fromMs`, `untilMs`, `points`, `limit`, `cursor` or `sinceMs` is
+            not valid, or the grid is too large for one read.
           content:
             application/json:
               schema:
@@ -11581,6 +11856,125 @@ components:
                 format: double
               partial:
                 type: boolean
+        _links:
+          type: object
+          additionalProperties: true
+    LivePaperRunAccount:
+      type: object
+      required: [runId, accountMode, currency, initialFunding, equity, realisedPnl, trades, gaps]
+      description: >-
+        One paper account of one of your runs, as `GET /live/{runId}/paper` describes it, without
+        its open positions and its breakdown per instrument.
+      properties:
+        runId:
+          type: string
+        strategyId:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+        accountMode:
+          type: string
+          enum: [currency, instrument]
+        currency:
+          type: string
+        instrument:
+          type: string
+          description: With an account per instrument, the instrument the account is.
+        initialFunding:
+          type: number
+          format: double
+        equity:
+          type: number
+          format: double
+        equityAtMs:
+          type: integer
+          format: int64
+        equityKind:
+          type: string
+          enum: [equity, mark]
+        realisedPnl:
+          type: number
+          format: double
+        unrealisedPnl:
+          type: number
+          format: double
+          description: Absent while an open position has no current mark.
+        totalPnl:
+          type: number
+          format: double
+        trades:
+          type: integer
+          format: int64
+        gaps:
+          type: integer
+        kpi:
+          $ref: '#/components/schemas/LivePaperKpi'
+    LivePaperAccountList:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/LivePaperRunAccount'
+        _links:
+          type: object
+          additionalProperties: true
+    LivePaperCurvesAcrossRuns:
+      type: object
+      required: [groupBy, curves]
+      properties:
+        groupBy:
+          type: string
+          enum: [currency, account]
+        interval:
+          type: string
+          enum: [1h, 1d]
+          description: With `groupBy=currency`.
+        asOfMs:
+          type: integer
+          format: int64
+          description: With `groupBy=currency`, the latest point of the accounts added.
+        curves:
+          type: array
+          items:
+            type: object
+            required: [currency, initialFunding]
+            properties:
+              currency:
+                type: string
+              initialFunding:
+                type: number
+                format: double
+                description: The funding of the accounts added (`currency`), or of the account (`account`).
+              runs:
+                type: integer
+                description: With `groupBy=currency`, the runs added.
+              accounts:
+                type: integer
+                description: With `groupBy=currency`, the accounts added.
+              buckets:
+                type: array
+                description: With `groupBy=currency`, the intervals of the grid, oldest first.
+                items:
+                  $ref: '#/components/schemas/LivePaperPnlBucket'
+              runId:
+                type: string
+                description: With `groupBy=account`.
+              instrument:
+                type: string
+                description: With `groupBy=account`, for an account per instrument.
+              points:
+                type: array
+                description: With `groupBy=account`, `[epochMs, equity]` pairs, oldest first.
+                items:
+                  type: array
+                  minItems: 2
+                  maxItems: 2
+                  items:
+                    type: number
         _links:
           type: object
           additionalProperties: true

@@ -7,6 +7,35 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.96] — 2026-12-16
+
+### Added
+
+- `GET /live/paper/accounts` reads every paper account of your runs in one paged read: what an account of
+  `GET /live/{runId}/paper` says (funding, equity, realised and unrealised PnL, trades, gaps, KPIs) and the
+  run it belongs to. Its cursor is a position, so a run started while you page does not move the next page.
+- `GET /live/paper/equity` reads the curves of your paper runs in one read: `groupBy=currency` adds the PnL
+  of every account of a currency on the grid of `interval`; `groupBy=account` gives one small curve per
+  account, paged like the accounts.
+- Both take the filters of `GET /live/paper/summary` and carry an `ETag`.
+
+### Changed
+
+- `GET /live/paper/summary` counts and lists only runs with a paper account (in `currency`, when it is
+  given): `limit` counts the groups or items answered, no page is empty, and `_links.next` is there only
+  while something is left. A run with no account in `currency` is no longer listed with empty `totals`.
+- `GET /live/paper/summary?groupBy=instrument` covers every run the filters select: the `400` for too many
+  runs is gone.
+
+### Fixed
+
+- `GET /live/{runId}/paper/equity` carries the `ETag` and answers `304` to `If-None-Match`, as this contract
+  already said. It did not.
+- `GET /live/{runId}/signals` serves a promoted run's signals of the `sandbox` stage to its owner, before
+  the `live` ones (newest first: after them), each with the `stage` it was produced in, as this contract
+  already said. Once a run was promoted, they were no longer served.
+
+
 ## [0.128.95] — 2026-12-15
 
 ### Changed
