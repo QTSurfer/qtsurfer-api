@@ -672,6 +672,11 @@ dataset, as `GET /datasets/{datasetId}` does; moving a dataset to where it alrea
 changes nothing. A deleted dataset keeps its place in its collection, and a listing with
 `includeDeleted=true` shows it there.
 
+**Sweeping a collection.** A collection can be swept as a whole: [`executeSweepGroup`](backtest_sweep.md#sweeping-a-collection-of-datasets)
+runs one parameter grid over every dataset in it, or over the ones you name, and ranks the parameter
+vectors across all of them. The datasets are frozen when it is submitted, so what you move into or out of
+the collection afterwards does not change a group already submitted.
+
 **Errors.**
 
 | Status | When |

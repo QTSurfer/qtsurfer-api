@@ -7,6 +7,34 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.100] — 2026-12-18
+
+### Added
+
+- A sweep over several of your datasets: `POST /backtest/user/{type}/executeSweepGroup`, with `GET` and
+  `DELETE` on `.../executeSweepGroup/{groupId}`. It runs one grid, with one seed and one `baseConfig`, as an
+  ordinary sweep on each dataset over the whole span of its current version, and ranks every parameter vector
+  across the datasets. Nothing has to be prepared first. Name the datasets with `collectionId` (and
+  `excludeDatasetIds` to leave some out) or with `datasetIds`, exactly one of the two. The submit freezes the
+  selection and answers with it, in ascending order of `datasetId`: `{datasetId, versionId, name, instrument,
+  from, to}` for each, with the `requestId` and `sweepId` of that dataset's own sweep, which the existing
+  sweep routes read. A dataset that is missing, not yours, deleted, without a ready current version, of the
+  wrong kind for `{type}` or longer than your plan's `maxRangeDays` is `400`, and the message names every one;
+  so is an excluded id that is not in the collection, and a group of fewer than two datasets. `offset` and
+  `attachDelay` apply to every dataset, and an attach that falls outside the data of one is `400`; `offsets`
+  and `walkForward` are `400`. `equityCurve` chooses, in each dataset's sweep, the trials that keep a curve. A group counts as one of your
+  running executions. The same submit answers with the same `groupId` and `queued: false`.
+- The result scores each parameter vector over the datasets that have finished: `datasets`, `entries` (the
+  datasets where it closed at least one trade and did not abort), `wins` (entries with `pnlPct` above zero),
+  `winRate` (`wins` over `entries`, `null` with no entry), `profitRatio` (the `pnlPct` of the entries that
+  gained over that of the entries that lost, `null` when none lost, which ranks as the best),
+  `totalPnlPct`, `aborted` and `byDataset`. Every sum is of `pnlPct`, never of `pnl`, since a collection mixes
+  currencies. `rank` chooses the order: `winRate` (the default, then `profitRatio`, then `totalPnlPct`),
+  `profitRatio` or `total`. Vectors with an entry come first, and a vector aborted on any dataset comes last.
+  `status` is `RUNNING`, `COMPLETED`, `PARTIAL` (with `failed`) or `CANCELLED`, and `progress` counts datasets
+  and runs. `gridIx` of a vector is its `runIx` in the sweep of each dataset, which opens the dataset's own
+  leaderboard and curves.
+
 ## [0.128.99] — 2026-12-18
 
 ### Added

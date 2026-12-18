@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.99
+  version: 0.128.100
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1969,6 +1969,316 @@ paths:
           description: >-
             Sweep or `runIx` not found, or that trial's curve was never selected — indistinguishable
             from a caller's perspective.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Backtesting
+  '/backtest/user/{type}/executeSweepGroup':
+    post:
+      operationId: executeSweepGroup
+      summary: Sweep a strategy over several of your datasets at once
+      description: |
+        Runs one parameter sweep over several of your own datasets and ranks every parameter vector by
+        how it did across all of them, not on a single one. Each dataset gets an ordinary sweep, with
+        the same grid, the same seed and the same `baseConfig`, over the whole span of its current
+        version, so a vector is the same vector in every dataset and the datasets can be compared on
+        it. Nothing is prepared beforehand: the submit prepares every dataset itself.
+
+        Name the datasets in exactly one of two ways: `collectionId`, optionally with
+        `excludeDatasetIds`, or `datasetIds`. The submit resolves the selection, freezes it, and
+        answers with the datasets it froze: for each, the version it will read and the `requestId` and
+        `sweepId` of its own sweep. The group is those datasets, whatever happens to the collection
+        afterwards. Adding a dataset to a collection later does not change a group already submitted.
+
+        A dataset that cannot be run is never skipped silently: the submit is `400` and names every
+        dataset that is refused and why. A group needs at least two datasets once the exclusions are
+        taken out.
+
+        Read the group with `GET .../executeSweepGroup/{groupId}`. Its leaderboard counts, per
+        vector, how many datasets the vector made a trade in (`entries`), in how many it gained
+        (`wins`) and how those gains and losses add up in percent (`totalPnlPct`, `profitRatio`).
+        The `rank` query parameter chooses the order. To read one dataset's own leaderboard, plateau
+        scores and curves, use the `requestId` and `sweepId` of that dataset with
+        `GET /backtest/user/{type}/executeSweep/{requestId}/{sweepId}`.
+
+        `offset` and `attachDelay` apply to every dataset, each as for a sweep over that dataset
+        alone. An attach that falls outside the data of any dataset is `400` and names it. `offsets`
+        (several attaches in one sweep) and `walkForward` cannot be combined with a group yet and
+        are `400`.
+
+        The group counts as one of your running executions, however many datasets it holds.
+
+        The `groupId` follows from what the group runs: the datasets and their versions, the
+        strategy, the grid and its seed, `baseConfig`, `minTradeFloor`, the attach and the version of
+        the platform's engine. The same submit again answers with the same `groupId` and
+        `queued: false` and creates nothing. Naming the datasets by collection or by list, or the
+        exclusions in another order, is the same group; one dataset more or fewer is another. A submit
+        without a `seed` gets a new one each time, so it is a new group each time: send the `seed` you
+        got back to repeat it.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          description: >-
+            What the strategy is fed, as for a backtest of a dataset: `ticker` or `kline`. A `kline`
+            group needs every dataset to be `klines`, while a `ticker` group takes either kind. `funding`
+            cannot be swept and is `400`.
+          schema:
+            $ref: '#/components/schemas/DataSourceType'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteSweepGroupRequest'
+            examples:
+              collection:
+                summary: A collection, leaving one dataset out
+                value:
+                  strategyId: 2ul144qe9tlwzu5anhwvc6
+                  sweep:
+                    sampler: grid
+                    objective: sharpe
+                    seed: 487221
+                    params:
+                      rsiPeriod: {from: 7, to: 28, step: 1}
+                      useTrendFilter: {values: [true, false]}
+                  collectionId: dc_3f9a1c2e7b0d4a5f
+                  excludeDatasetIds: [ds_c41d07ab9e5f2638]
+                  offset: 7m
+              list:
+                summary: Datasets named one by one
+                value:
+                  strategyId: 2ul144qe9tlwzu5anhwvc6
+                  sweep:
+                    sampler: lhs
+                    samples: 100
+                    params:
+                      rsiPeriod: {from: 7, to: 28, step: 1}
+                  datasetIds: [ds_3f9a1c2e7b0d4a5f, ds_8e2b4f19c6a03d7e]
+      responses:
+        '202':
+          description: >-
+            Group accepted. The datasets are the frozen list, in ascending order of `datasetId`, each
+            with the `requestId` and `sweepId` of its own sweep. `queued` is `false` when an identical
+            group already existed and nothing was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecuteSweepGroupAccepted'
+        '400':
+          description: |
+            The request cannot be taken, and nothing is created. This is the answer to:
+
+            * A selection that is not exactly one of `collectionId` and `datasetIds`, or
+              `excludeDatasetIds` sent without `collectionId`.
+            * An excluded id that is not in the collection.
+            * Fewer than two datasets once the exclusions are taken out.
+            * A dataset that cannot be run. The message names every one that cannot, with the reason:
+              it does not exist or is not yours, it is deleted, it has no ready current version, it
+              holds the wrong kind of data for `type` (a `kline` group over a dataset that is not
+              `klines`), or its span is longer than your plan's `maxRangeDays`.
+            * `offsets` or `walkForward`, which a group does not take yet.
+            * An invalid sweep specification, an invalid `offset` or `attachDelay`, an `offset` that
+              falls outside the data of a dataset (the message names it), or a `type` that cannot be
+              swept (`funding`).
+            * A grid over what your plan allows, or over the platform's ceiling on the runs of a
+              sweep.
+            * Too many datasets for one group, or too many runs for it: the datasets times the grid.
+              The message says how many datasets, how large the grid and the product it asked for.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '402':
+          description: |
+            The strategy uses the pro indicators and your plan does not include them: the message names the first
+            one it asks for, the line of your file and your plan. Retrying will not help until the plan changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanRequiredError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          $ref: '#/components/responses/CollectionNotFound'
+        '409':
+          description: |
+            The strategy, as it was compiled, no longer works with the current version of the platform because a release
+            removed something it calls. Nothing is enqueued: register the strategy again (`POST /strategy` with the same
+            source) and submit again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+              example:
+                code: 409
+                message: The strategy was compiled for an earlier version of the platform and no longer works with the current one. Register it again to start a new run.
+                reason: STRATEGY_OUTDATED
+        '429':
+          description: Sweep capacity or your concurrency limit reached. A group counts as one execution.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Backtesting
+  '/backtest/user/{type}/executeSweepGroup/{groupId}':
+    get:
+      operationId: getSweepGroupResult
+      summary: Get the progress and the leaderboard of a sweep over several datasets
+      description: |
+        Returns the datasets the group froze, how far each one is, and one leaderboard entry per
+        parameter vector, scored across the datasets.
+
+        **What an entry says.** For each vector, over the datasets whose sweep has a result for it:
+
+        * `entries` is the number of datasets where the vector closed at least one trade and did not
+          abort. A position still open when the data ends, never closed, is not counted, and the row
+          of a run does not say it was there.
+        * `wins` is the number of entries whose `pnlPct` is above zero. An entry at exactly zero is
+          neither a win nor a loss.
+        * `winRate` is `wins / entries`, `null` when there is no entry. It is the share of datasets
+          where the vector gained, not the `winRate` of a run, which is the share of its trades that
+          won.
+        * `profitRatio` is the sum of the `pnlPct` of the entries above zero over the absolute value
+          of the sum of the `pnlPct` of the entries below zero. It is `null` when no entry lost, and
+          then it ranks as the best. It is `null` too when there is no entry at all, and such a
+          vector ranks below every vector that has one.
+        * `totalPnlPct` is the sum of `pnlPct` over the entries.
+        * `aborted` is `true` when any dataset's run of the vector aborted.
+
+        Every sum is of `pnlPct`, never of `pnl`: a collection mixes instruments, `pnl` is in the
+        currency of each, and only a percentage of the funds adds up across them. `pnl` is in
+        `byDataset` to be read one dataset at a time.
+
+        **Order.** `rank` chooses the order of the leaderboard, and `rank` on each entry is its
+        position in it. In every order a vector with at least one entry comes before one with none,
+        and a vector aborted on any dataset comes after all the others, whatever its figures;
+        within each of those groups the keys of the order apply, and `gridIx` ascending settles a
+        tie on all of them. `profitRatio` is `null` when no entry lost, which counts as the highest
+        value. `winRate` (the default): `winRate`, then `profitRatio`, then `totalPnlPct`, each
+        descending. `profitRatio`: `profitRatio`, then `winRate`, then `totalPnlPct`. `total`:
+        `totalPnlPct`, then `winRate`, then `profitRatio`. `sweep.objective` does not enter: it
+        orders each dataset's own sweep.
+
+        **While it runs.** A vector is counted over the datasets whose sweep has ended, and only
+        those: a group that is `RUNNING` is a leaderboard of the datasets finished so far, and it can
+        change order as the rest arrive. `datasets` on each entry says how many it counts, and
+        `progress` how far the group is. A dataset whose sweep ended `PARTIAL` counts with the runs
+        it finished.
+
+        **Status.** `RUNNING` while any dataset's sweep has not ended. `COMPLETED` when all of them
+        completed. `PARTIAL` when all have ended and any did not complete, with `failed` naming
+        each. `CANCELLED` once the group has been cancelled.
+
+        Each dataset keeps its own `sweepId` and `requestId`, and its own sweep reads with
+        `GET /backtest/user/{type}/executeSweep/{requestId}/{sweepId}`, its sensitivity and its
+        equity curves included. The grid and the seed are the same in every dataset, so the `gridIx`
+        of an entry is the `runIx` of its run in each of them.
+
+        A group that is unknown, has expired, or is another user's is `404`. A group reported
+        finished stops counting as one of your running executions.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          description: The `type` the group was submitted with.
+          schema:
+            $ref: '#/components/schemas/DataSourceType'
+        - name: groupId
+          in: path
+          required: true
+          description: The `groupId` returned by `POST /backtest/user/{type}/executeSweepGroup`.
+          schema:
+            type: string
+            example: grp_5d1e0b7c93a24f68
+        - name: rank
+          in: query
+          required: false
+          description: >-
+            The order of the leaderboard. `winRate` ranks by the share of datasets where the vector
+            gained, then its `profitRatio`, then `totalPnlPct`. `profitRatio` ranks by `profitRatio`,
+            then `winRate`, then `totalPnlPct`. `total` ranks by `totalPnlPct`, then `winRate`, then
+            `profitRatio`. Any other value is `400` and the message lists these.
+          schema:
+            type: string
+            enum: [winRate, profitRatio, total]
+            default: winRate
+      responses:
+        '200':
+          description: The group as it stands now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecuteSweepGroupResult'
+        '400':
+          description: The `rank` is not one of the orders the group has; the message lists them.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: Group not found, expired, or not yours.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Backtesting
+    delete:
+      operationId: cancelSweepGroup
+      summary: Cancel a sweep over several datasets
+      description: |
+        Requests the cancellation of the group and of the sweep of every dataset in it. The group
+        reports `status: CANCELLED` as soon as the request is accepted, and it stops counting as one
+        of your running executions.
+
+        As for a single sweep, cancelling is a request, not a stop: runs already in flight keep
+        going until they finish. The datasets whose sweep had already finished stay in the
+        leaderboard; the ones that were cut short add nothing to it.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          description: The `type` the group was submitted with.
+          schema:
+            $ref: '#/components/schemas/DataSourceType'
+        - name: groupId
+          in: path
+          required: true
+          description: The `groupId` returned by `POST /backtest/user/{type}/executeSweepGroup`.
+          schema:
+            type: string
+            example: grp_5d1e0b7c93a24f68
+      responses:
+        '200':
+          description: Cancellation requested.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, groupId]
+                properties:
+                  status:
+                    type: string
+                    enum: [cancelling]
+                  groupId:
+                    type: string
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: Group not found, expired, or not yours.
           content:
             application/json:
               schema:
@@ -9341,6 +9651,442 @@ components:
         vectorsRun:
           type: integer
           description: Vectors this fold evaluated in-sample before picking its winner.
+    ExecuteSweepGroupRequest:
+      type: object
+      required: [strategyId, sweep]
+      description: |
+        A sweep over several of your datasets. It takes the fields of a sweep that apply to every
+        dataset (`strategyId`, `sweep`, `baseConfig`, `equityCurve`, `minTradeFloor`, `shards`,
+        `offset`, `attachDelay`), and names the datasets in exactly one of two ways: `collectionId`,
+        optionally with `excludeDatasetIds`, or `datasetIds`. Sending both `collectionId` and
+        `datasetIds`, or neither, is `400`, and so is `excludeDatasetIds` without `collectionId`.
+
+        `offsets` and `walkForward` are not accepted by a group yet and are `400`. There is no
+        range: each dataset runs over the whole span of its current version, which your plan's
+        `maxRangeDays` must cover.
+      properties:
+        strategyId:
+          $ref: '#/components/schemas/strategyId'
+        sweep:
+          $ref: '#/components/schemas/SweepSpecRequest'
+        baseConfig:
+          $ref: '#/components/schemas/SweepBaseConfig'
+        equityCurve:
+          allOf:
+            - $ref: '#/components/schemas/EquityCurveRequest'
+          description: |
+            Which trials keep an equity curve, in the sweep of each dataset. `topN` and `topPct`
+            choose the trials by each dataset's own ranking under `sweep.objective`, not by the
+            `rank` of the group. A curve is read through the sweep of that dataset.
+        minTradeFloor:
+          type: integer
+          minimum: 0
+          default: 30
+          description: Trials below this trade count are flagged in each dataset's own sweep but remain in the results.
+        shards:
+          type: integer
+          minimum: 0
+          default: 0
+          description: Requested shard count of each dataset's own sweep; 0 or omitted selects automatically.
+        collectionId:
+          type: string
+          description: |
+            Run every dataset in this collection that you have not deleted, less `excludeDatasetIds`.
+            The selection is resolved and frozen when the group is submitted. A collection that does
+            not exist, or is not yours, is `404`.
+          example: dc_3f9a1c2e7b0d4a5f
+        excludeDatasetIds:
+          type: array
+          items:
+            type: string
+          description: |
+            Datasets of the collection to leave out. Only with `collectionId`. An id that is not in
+            the collection is `400`, so a typo is not mistaken for an exclusion.
+          example: [ds_c41d07ab9e5f2638]
+        datasetIds:
+          type: array
+          minItems: 2
+          items:
+            type: string
+          description: |
+            The datasets to run, one by one. Each must exist, be yours, not be deleted and have a
+            ready current version.
+          example: [ds_3f9a1c2e7b0d4a5f, ds_8e2b4f19c6a03d7e]
+        offset:
+          $ref: '#/components/schemas/LateAttachOffset'
+        attachDelay:
+          $ref: '#/components/schemas/LateAttachDuration'
+    SweepGroupDataset:
+      type: object
+      description: |
+        One dataset of a group, as it was frozen when the group was submitted: the version it reads
+        and its span are those of that moment, whatever happens to the dataset afterwards. Each one
+        has its own ordinary sweep, `sweepId` under `requestId`, which
+        `GET /backtest/user/{type}/executeSweep/{requestId}/{sweepId}` reads.
+      required: [datasetId, versionId, name, instrument, from, to, requestId, sweepId]
+      properties:
+        datasetId:
+          type: string
+          example: ds_3f9a1c2e7b0d4a5f
+        versionId:
+          type: string
+          description: The version of the dataset the group reads, its current one when the group was submitted.
+          example: dsv_8e2b4f19c6a03d7e
+        name:
+          type: string
+          description: The name of the dataset when the group was submitted.
+          example: BTC 1m
+        instrument:
+          $ref: '#/components/schemas/Instrument'
+        from:
+          type: string
+          format: date-time
+          description: Start of the version's data, where the sweep of this dataset starts.
+          example: "2026-03-01T00:00:00Z"
+        to:
+          type: string
+          format: date-time
+          description: End of the version's data, where the sweep of this dataset ends.
+          example: "2026-03-07T00:00:00Z"
+        requestId:
+          type: string
+          description: >-
+            The prepare this dataset's sweep reads, as the `requestId` path parameter of the sweep
+            routes.
+          example: 5ikYAMIO...
+        sweepId:
+          type: string
+          description: This dataset's own sweep, over the whole grid.
+          example: swp_95e47a7f0966ce11
+        status:
+          type: string
+          enum: [RUNNING, COMPLETED, PARTIAL, CANCELLED]
+          description: >-
+            The status of this dataset's own sweep, in the vocabulary of a sweep. Present when the
+            group is read, not in the answer to the submit.
+        failReason:
+          type: string
+          description: >-
+            Why this dataset's sweep produced less than it should, as `failReason` of a sweep. Absent
+            when it did not fail. Present when the group is read.
+    ExecuteSweepGroupAccepted:
+      type: object
+      required: [groupId, queued, datasets, gridSize, totalRuns, seed]
+      properties:
+        groupId:
+          type: string
+          description: Identifies the group in the routes that read and cancel it. It is the same for the same submit.
+          example: grp_5d1e0b7c93a24f68
+        queued:
+          type: boolean
+          description: False when an identical group already exists and nothing was created.
+        datasets:
+          type: array
+          description: >-
+            The datasets the group froze, in ascending order of `datasetId`, whatever order they were
+            named in. This is the list every read of the group answers with.
+          items:
+            $ref: '#/components/schemas/SweepGroupDataset'
+        gridSize:
+          type: integer
+          minimum: 1
+          description: The parameter vectors the grid expands to, the same in every dataset.
+        totalRuns:
+          type: integer
+          minimum: 2
+          description: The runs of the whole group, `gridSize` times the number of datasets.
+        seed:
+          type: integer
+          format: int64
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Effective seed used to expand the grid, the same for every dataset.
+        offset:
+          type: string
+          description: >-
+            The `offset` every dataset attaches at, in one spelling (`1h30m` for `90m`, a date-time
+            in UTC). Present only when the submit carried one.
+        attachDelay:
+          type: string
+          description: The `attachDelay` every dataset attaches at, present with `offset`.
+      example:
+        groupId: grp_5d1e0b7c93a24f68
+        queued: true
+        datasets:
+          - datasetId: ds_3f9a1c2e7b0d4a5f
+            versionId: dsv_8e2b4f19c6a03d7e
+            name: BTC 1m
+            instrument: BTC/USDT
+            from: "2026-03-01T00:00:00Z"
+            to: "2026-03-07T00:00:00Z"
+            requestId: 5ikYAMIO...
+            sweepId: swp_95e47a7f0966ce11
+          - datasetId: ds_8e2b4f19c6a03d7e
+            versionId: dsv_1c7a90d2e48b3f56
+            name: ETH 1m
+            instrument: ETH/USDT
+            from: "2026-03-01T00:00:00Z"
+            to: "2026-03-07T00:00:00Z"
+            requestId: 9fQb2LrD...
+            sweepId: swp_3c1b7e90a4d25f68
+        gridSize: 44
+        totalRuns: 88
+        seed: 487221
+        offset: 7m
+        attachDelay: 0s
+    SweepGroupCell:
+      type: object
+      description: >-
+        What one vector did on one dataset. `pnl` is in the currency of that dataset's instrument
+        and is not added across datasets; `pnlPct` is.
+      required: [datasetId, trades, pnlPct, pnl, aborted]
+      properties:
+        datasetId:
+          type: string
+          example: ds_3f9a1c2e7b0d4a5f
+        trades:
+          type: integer
+          minimum: 0
+          description: Closed trades of the run. A run with none is not an entry.
+        pnlPct:
+          type: number
+          format: double
+          description: Same units as `pnlPct` of a sweep row, percent (0-100 scale).
+        pnl:
+          type: number
+          format: double
+          description: Absolute net PnL in the currency of this dataset's instrument.
+        aborted:
+          type: boolean
+          description: The run aborted, so it is not an entry.
+    SweepGroupVector:
+      type: object
+      description: >-
+        One parameter vector, scored over the datasets whose sweep has a result for it. `gridIx` is
+        its position in the grid, which is the `runIx` of its run in the sweep of every dataset.
+      required:
+        - rank
+        - gridIx
+        - params
+        - datasets
+        - entries
+        - wins
+        - winRate
+        - profitRatio
+        - totalPnlPct
+        - aborted
+        - byDataset
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+          description: Position of the vector in the order `rank` of the response chose.
+        gridIx:
+          type: integer
+          minimum: 0
+          description: >-
+            Deterministic zero-based position of the vector in the grid, stable across datasets and
+            ranks. In the sweep of each dataset it is the `runIx` of this vector.
+        params:
+          type: object
+          additionalProperties: true
+          description: The parameter values of the vector.
+        datasets:
+          type: integer
+          minimum: 1
+          description: >-
+            How many datasets have a result for the vector. Fewer than the datasets of the group while
+            it runs, or when the sweep of a dataset ended without reaching the vector.
+        entries:
+          type: integer
+          minimum: 0
+          description: >-
+            The datasets where the vector closed at least one trade and did not abort. A position
+            still open when the data ends, never closed, does not count.
+        wins:
+          type: integer
+          minimum: 0
+          description: The entries whose `pnlPct` is above zero.
+        winRate:
+          type: ['number', 'null']
+          format: double
+          minimum: 0
+          maximum: 1
+          description: >-
+            `wins` over `entries`: the share of datasets where the vector gained. `null` when there
+            is no entry. It is not the `winRate` of a sweep row, which is the share of one run's
+            trades that won.
+        profitRatio:
+          type: ['number', 'null']
+          format: double
+          minimum: 0
+          description: >-
+            The sum of the `pnlPct` of the entries above zero over the absolute value of the sum of
+            the `pnlPct` of the entries below zero. `null` when no entry lost, which ranks as the best
+            ratio, and when there is no entry at all, which ranks below every vector that has one.
+        totalPnlPct:
+          type: number
+          format: double
+          description: >-
+            The sum of `pnlPct` over the entries, in percent. A sum of percentages of the funds of
+            each run, not a compounded figure.
+        aborted:
+          type: boolean
+          description: >-
+            `true` when the run of the vector aborted on any dataset. Such a vector comes after all
+            the others in every order.
+        byDataset:
+          type: array
+          description: >-
+            The vector's result on each dataset that has one, in the order of `datasets` of the
+            response.
+          items:
+            $ref: '#/components/schemas/SweepGroupCell'
+    ExecuteSweepGroupResult:
+      type: object
+      required:
+        - groupId
+        - status
+        - rank
+        - datasets
+        - progress
+        - leaderboardSize
+        - truncated
+        - leaderboard
+      properties:
+        groupId:
+          type: string
+          example: grp_5d1e0b7c93a24f68
+        status:
+          type: string
+          enum: [RUNNING, COMPLETED, PARTIAL, CANCELLED]
+          description: >-
+            `RUNNING` while the sweep of any dataset has not ended. `COMPLETED` when every dataset's
+            sweep completed. `PARTIAL` when all have ended and any did not complete: `failed` names
+            them, and the leaderboard still counts the results they produced. `CANCELLED` after
+            `DELETE`. The leaderboard counts the datasets whose sweep has ended, so it is partial
+            while the group runs.
+        rank:
+          type: string
+          enum: [winRate, profitRatio, total]
+          description: The order the leaderboard is in, the one asked for in `rank` or `winRate` by default.
+        datasets:
+          type: array
+          description: >-
+            The datasets the group froze, in ascending order of `datasetId`, each with the `status`
+            and `failReason` of its own sweep.
+          items:
+            $ref: '#/components/schemas/SweepGroupDataset'
+        progress:
+          type: object
+          required: [datasetsDone, datasets, runsDone, runs]
+          description: How far the group is.
+          properties:
+            datasetsDone:
+              type: integer
+              minimum: 0
+              description: The datasets whose sweep has ended, however it ended.
+            datasets:
+              type: integer
+              minimum: 2
+              description: The datasets of the group.
+            runsDone:
+              type: integer
+              format: int64
+              minimum: 0
+              description: Runs finished across the sweeps of all datasets.
+            runs:
+              type: integer
+              format: int64
+              minimum: 2
+              description: The runs of the whole group, `gridSize` times `datasets`.
+        leaderboardSize:
+          type: integer
+          minimum: 0
+          description: >-
+            The parameter vectors with a result on at least one dataset, in all: the size of the
+            leaderboard before it is limited.
+        truncated:
+          type: boolean
+          description: True only when the leaderboard is limited and shows fewer vectors than `leaderboardSize`.
+        leaderboard:
+          type: array
+          description: One entry per parameter vector, in the order `rank` says.
+          items:
+            $ref: '#/components/schemas/SweepGroupVector'
+        failed:
+          type: array
+          description: >-
+            Present when `status` is `PARTIAL`: one entry for each dataset whose sweep did not
+            complete.
+          items:
+            type: object
+            required: [datasetId, reason]
+            properties:
+              datasetId:
+                type: string
+                example: ds_8e2b4f19c6a03d7e
+              reason:
+                type: string
+                description: Why that dataset's sweep did not complete, as its `failReason`.
+                example: Failed to load/configure strategy
+      example:
+        groupId: grp_5d1e0b7c93a24f68
+        status: COMPLETED
+        rank: winRate
+        datasets:
+          - datasetId: ds_3f9a1c2e7b0d4a5f
+            versionId: dsv_8e2b4f19c6a03d7e
+            name: BTC 1m
+            instrument: BTC/USDT
+            from: "2026-03-01T00:00:00Z"
+            to: "2026-03-07T00:00:00Z"
+            requestId: 5ikYAMIO...
+            sweepId: swp_95e47a7f0966ce11
+            status: COMPLETED
+          - datasetId: ds_8e2b4f19c6a03d7e
+            versionId: dsv_1c7a90d2e48b3f56
+            name: ETH 1m
+            instrument: ETH/USDT
+            from: "2026-03-01T00:00:00Z"
+            to: "2026-03-07T00:00:00Z"
+            requestId: 9fQb2LrD...
+            sweepId: swp_3c1b7e90a4d25f68
+            status: COMPLETED
+        progress:
+          datasetsDone: 2
+          datasets: 2
+          runsDone: 88
+          runs: 88
+        leaderboardSize: 44
+        truncated: false
+        leaderboard:
+          - rank: 1
+            gridIx: 30
+            params: {rsiPeriod: 22, useTrendFilter: true}
+            datasets: 2
+            entries: 2
+            wins: 2
+            winRate: 1
+            profitRatio: null
+            totalPnlPct: 3.1
+            aborted: false
+            byDataset:
+              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 58, pnlPct: 1.9, pnl: 190.0, aborted: false}
+              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 41, pnlPct: 1.2, pnl: 120.0, aborted: false}
+          - rank: 2
+            gridIx: 12
+            params: {rsiPeriod: 13, useTrendFilter: true}
+            datasets: 2
+            entries: 2
+            wins: 1
+            winRate: 0.5
+            profitRatio: 2.5
+            totalPnlPct: 1.8
+            aborted: false
+            byDataset:
+              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 64, pnlPct: 3.0, pnl: 300.0, aborted: false}
+              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 37, pnlPct: -1.2, pnl: -120.0, aborted: false}
     AcceptedJob:
       type: object
       description: |

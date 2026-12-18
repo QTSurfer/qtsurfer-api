@@ -146,6 +146,7 @@ read or compiled, and the message names the cap:
 |---|---|
 | `POST /strategy` — the source | 32 KiB |
 | `POST /backtest/{exchangeId}/{type}/execute`, `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}` | 8 KiB |
+| `POST /backtest/user/{type}/executeSweepGroup` | 16 KiB |
 | `POST /strategy/{strategyId}/live` | 8 KiB |
 | `POST /backtest/{exchangeId}/{type}/prepare`, `PATCH /live/{runId}`, `PUT /live/{runId}/params` | 4 KiB |
 | `POST /datasets`, `POST /datasets/imports` | 1 KiB |
