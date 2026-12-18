@@ -7,6 +7,34 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.99] — 2026-12-18
+
+### Added
+
+- A sweep can run its grid at several late attaches: `offsets` on `executeSweep`, 2 to 16 values,
+  all durations or all ISO-8601 date-times, each one as `offset` takes it. It is `400` together with `offset` or
+  with `walkForward`, and `attachDelay` adds to every value. The values are sorted and counted once by what they
+  resolve to, so the same offsets in another order or spelling are the same sweep. Every parameter vector runs
+  at every offset: `totalRuns` is the grid size times the number of offsets, and the submit now returns
+  `gridSize`, the grid alone, with the `offsets` and `attachDelay` it took. Both the plan's grid limit and the ceiling
+  on the runs of a sweep count the grid times the offsets. An offset the data rules
+  out fails the sweep, naming it.
+- The result of such a sweep ranks parameter vectors, not runs (`view: robust`). Each entry carries the row
+  of the vector's worst offset (for `maxdd`, the highest drawdown) and, new in `SweepRunRow`, `offset`,
+  `attachedAt`, `vectorIx`, `offsetsDone`, `complete` and `byOffset`, its row at each offset. `aborted` and
+  `belowTradeFloor` are `true` when any offset has them. Vectors that finished at every offset come first, then
+  those still missing one, then those with an aborted run. `leaderboardSize` and `truncated` count vectors.
+- `runIx` of such a sweep is `offsetIx × gridSize + vectorIx`. `order=natural` stays flat, one row per run,
+  each row with its `offset` and `attachedAt`.
+- `offset` on `GET .../executeSweep/{requestId}/{sweepId}` reads the sweep at one of its offsets alone
+  (`view: offset`), with its plateau scores, `deflatedSharpe` over that offset's grid and that offset's `pbo`. A
+  value that is none of the sweep's offsets is `400`, and the message lists the offsets.
+- `offset` on `GET .../sensitivity` aggregates the runs at one offset; without it each vector counts once, at
+  its worst offset, and the response says which in `view` and `offset`.
+- The result of such a sweep carries `offsets`, `attachDelay`, `gridSize` and `attaches`: per offset,
+  `attachedAt` and its own `pbo` and `pboSplits`. The top-level `pbo` is the highest of them. Its `offset`
+  and `attachedAt` are there only with `view: offset`.
+
 ## [0.128.98] — 2026-12-17
 
 ### Added

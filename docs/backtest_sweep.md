@@ -36,7 +36,8 @@ swept yet:
 | `shards` | integer ≥ 0 | `0` | requested horizontal shard count; `0` selects automatically |
 | `minTradeFloor` | integer ≥ 0 | `30` | trials below this trade count are flagged (`belowTradeFloor`) but stay in the results |
 | `offset` | string | — | attach every trial late: a duration after the first data point or an ISO-8601 date-time, as a [backtest](backtest_execute.md#attaching-late-as-live-does) takes it |
-| `attachDelay` | string | `0s` | a duration from the notice to the first data point; adds to `offset` |
+| `offsets` | array of string, 2–16 | — | run the grid at several late attaches in one sweep, each value as `offset` takes it, and rank every parameter vector by its worst one. Not with `offset` or `walkForward`; see [Several attach offsets in one sweep](#several-attach-offsets-in-one-sweep) |
+| `attachDelay` | string | `0s` | a duration from the notice to the first data point; adds to `offset`, or to each of `offsets` |
 
 #### `sweep` — `SweepSpecRequest`
 
@@ -69,7 +70,8 @@ in [`GET /account`](account.md), 100 on the free plan and larger on the paid one
 number is refused with `400`, and the message asks for the `random` or `lhs` sampler. Those two run
 only `samples` combinations, whatever the size of the space they draw from, and are not held to the
 plan's grid limit. A platform-wide ceiling on the number of combinations of one sweep applies to every
-plan and every sampler.
+plan and every sampler. With [`offsets`](#several-attach-offsets-in-one-sweep) both count the runs: the combinations times the
+number of offsets.
 
 ```json
 "sweep": {"sampler": "random", "samples": 200, "params": {"rsiPeriod": {"from": 2, "to": 40, "step": 1},
@@ -174,18 +176,24 @@ curl -X POST "https://api.qtsurfer.net/v1/backtest/binance/ticker/executeSweep/$
   "sweepId": "swp_95e47a7f0966ce11",
   "requestId": "5ikYAMIO...",
   "totalRuns": 44,
+  "gridSize": 44,
   "shards": 1,
   "seed": 487221,
   "queued": true
 }
 ```
 
+`gridSize` is the number of parameter vectors the grid expands to. `totalRuns` is the same number, unless
+the submit carried [`offsets`](#several-attach-offsets-in-one-sweep), which run every vector once at each
+offset: then it is `gridSize` times the number of offsets. On a [walk-forward](#walk-forward-validation) sweep
+it stays the size of the grid, and `walkForward.totalRuns` is what the sweep costs.
+
 `queued: false` means an identical sweep already existed and this call did not enqueue a
 duplicate — prepare and execute requests are idempotent, keyed on their body. The `sweepId` depends
 on the engine too: after an engine upgrade the same body is a new sweep, computed again.
 
-Errors: `400` invalid spec, a `type` that can't be swept yet (`funding`), or the expanded grid
-exceeds the server limit · `404` `requestId`
+Errors: `400` invalid spec (an `offsets` list that cannot be taken included), a `type` that can't be swept yet
+(`funding`), or the expanded grid, times its offsets, exceeds the server limit · `404` `requestId`
 not found or expired · `402` the strategy uses the pro indicators and your plan does not include them, see
 [the pro indicators and your plan](qtscript.md#the-pro-indicators-and-your-plan) · `409` the strategy, as it was
 compiled, no longer works with the current version of the platform (a release removed something it calls): nothing is
@@ -200,6 +208,7 @@ enqueued; register the strategy again and submit again · `429` sweep capacity o
 | `objective` | `sharpe` \| `sortino` \| `pnl` \| `maxdd` | sweep's own objective | re-score the leaderboard by a different objective than the one it was submitted with |
 | `order` | `ranked` \| `natural` | `ranked` | `natural` returns every row, untruncated, in stable `runIx` order — use it to materialise durable trial rows |
 | `ranking` | `plateau` \| `raw` | `plateau` | how the `ranked` view is ordered; ignored when `order=natural` |
+| `offset` | string | — | only for a sweep submitted with [`offsets`](#several-attach-offsets-in-one-sweep): read the sweep at this one offset. A value that is none of the sweep's offsets is `400`. No effect on a sweep submitted without `offsets` |
 
 `ranking=plateau` sorts by **plateau score** — the objective of the *worst* run in a parameter
 point's immediate neighbourhood — rather than the raw objective, so a spike that doesn't survive
@@ -212,7 +221,7 @@ unadjusted ordering.
 |---|---|
 | `status` | `RUNNING` \| `COMPLETED` \| `PARTIAL` \| `CANCELLED` |
 | `ranking` | which ordering was **actually** applied — not always the one requested (a sweep with no stored grid can't be plateau-ranked and falls back to `raw`) |
-| `pbo`, `pboSplits` | probability of backtest overfitting, combinatorially symmetric cross-validation over the whole sweep. `> ~0.5` → the sweep is selecting noise. Present only once the last shard finishes, and only for a non-walk-forward sweep |
+| `pbo`, `pboSplits` | probability of backtest overfitting, combinatorially symmetric cross-validation over the whole sweep. `> ~0.5` → the sweep is selecting noise. Present only once the last shard finishes, and only for a non-walk-forward sweep. With `offsets` it is worked out per offset: the highest one in the `robust` view, that offset's own with `?offset=` |
 | `failReason` | why the sweep produced less than it should — the cause reported by the *first* shard to fail, not an exhaustive list. Turns an empty leaderboard with `done: 0` into an answer (e.g. `"Failed to load/configure strategy"`) instead of a mystery |
 | `progress` | [`SweepProgress`](#progress--sweepprogress) |
 | `leaderboardSize` | total rows currently available |
@@ -220,6 +229,7 @@ unadjusted ordering.
 | `leaderboard` | array of [`SweepRunRow`](#leaderboard-rows--sweeprunrow) |
 | `walkForward` | present only for a walk-forward sweep — see [below](#walk-forward-validation) |
 | `emulator` | the [execution emulator](#execution-emulator) as applied, only for a sweep that asked for one |
+| `view`, `offsets`, `gridSize`, `attaches` | only for a sweep submitted with [`offsets`](#several-attach-offsets-in-one-sweep): `view` is `robust` or, with `?offset=`, `offset`; `offsets` are the sweep's, sorted, in one spelling each; `gridSize` is the number of parameter vectors; `attaches` has one `{offset, attachedAt, pbo, pboSplits}` per offset, in the order of `offsets`, leaving out what is not known yet |
 | `state` | the same [`JobState`](backtest_execute.md#response--preparejobstate) shape a single execute's result carries — not a lookalike, the same type. See below for how it relates to `status` above |
 
 `state.status` is a **different vocabulary** from the sweep's own `status` field above (`New` /
@@ -261,9 +271,11 @@ retrying, or not yet started.
 | `rank` | present only in the `ranked` view |
 | `plateauScore`, `neighbourCount` | plateau score is the objective of the worst neighbour; `neighbourCount: 0` means the point had no neighbours to compare against — the score is unevidenced, not confirmed. Always read together |
 | `deflatedSharpe` | probability this run's Sharpe reflects real edge rather than the best draw among however many vectors were tried. `> ~0.95` survives the multiple-testing correction; `≤ 0.5` is indistinguishable from the best of a pile of coin flips. **Absent, not zero**, where the statistic isn't meaningfully computable: an aborted run, a sweep with too few trials to establish any dispersion, fewer than 3 period returns, or a degenerate (near-constant) return series |
+| `offset`, `attachedAt` | only in a sweep submitted with [`offsets`](#several-attach-offsets-in-one-sweep): the offset the row ran at and the instant it resolved to (epoch milliseconds, present once the data has been read) |
+| `vectorIx`, `offsetsDone`, `complete`, `byOffset` | only on the entries of the [`robust` view](#reading-the-result): the vector's position in the grid, the offsets it has a result for, whether that is all of them, and its row at each |
 | `params`, `sharpe`, `sortino`, `pnl`, `pnlPct`, `cagr`, `maxDdPct`, `trades`, `winRate` | the trial's own results |
 | `grossProfit`, `grossLoss`, `averageWin`, `averageLoss`, `payoffRatio`, `profitFactor`, `expectancy`, `recoveryFactor` | the trial's trade outcome, with the [backtest's rules](backtest_execute.md): a ratio that cannot be defined is absent. A sweep run before these were computed has none of them |
-| `belowTradeFloor`, `aborted`, `runtimeMs` | |
+| `belowTradeFloor`, `aborted`, `runtimeMs` | on a `robust` entry `belowTradeFloor` and `aborted` are `true` when any of the vector's offsets has them |
 | `refusedOrders` | only when the simulated venue refused orders in this run: one `{reason, count, firstDetail}` per reason. A trial with no trades and no `refusedOrders` chose not to trade; with it, its orders were refused (an [`amm`](#execution-emulator) buy at a price the pool does not admit, for one) |
 | `equityCurve` | present when this completed trial has a retained curve. It may contain a URL alone or a URL plus inline points; inspect `points`/`equities`, not object or URL presence, to tell. See [Equity curves](equity_curves.md#sweeps-select-retain-and-fetch-curves) |
 
@@ -311,8 +323,146 @@ Errors: `404` sweep not found or expired.
 With `offset` (and `attachDelay`), every trial attaches where a [backtest](backtest_execute.md#attaching-late-as-live-does)
 with the same fields would: on the first data point at or after the attach, nothing before it seen. Every trial of one sweep
 attaches at the same point. With `walkForward`, the folds split the data from the attach on. The submit echoes `offset` and
-`attachDelay` in one spelling; the result adds `attachedAt` (epoch milliseconds) once the data has been read. A sweep is
-one late attach: to compare two, submit one sweep each; the same grid at two offsets is two sweeps, not one.
+`attachDelay` in one spelling; the result adds `attachedAt` (epoch milliseconds) once the data has been read. An `offset` is
+one late attach: to run the same grid at several of them in one sweep, send [`offsets`](#several-attach-offsets-in-one-sweep).
+
+### Several attach offsets in one sweep
+
+A strategy attached late meets a different market at each attach, and a grid tuned on one `offset` finds the parameters that
+suit that moment. Send `offsets` instead of `offset` to run the same grid at several attaches in one sweep, and read each
+parameter vector by how it did at the offset that suited it least. A capture of a token from its first second, with a
+provider that vouches for tokens 6 to 14 minutes after their birth, is run at `6m`, `10m` and `14m`.
+
+```bash
+curl -X POST "https://api.qtsurfer.net/v1/backtest/user/ticker/executeSweep/$PREPARE_JOB_ID" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "strategyId": "2ul144qe9tlwzu5anhwvc6",
+    "sweep": {"sampler": "grid", "objective": "sharpe",
+              "params": {"rsiPeriod": {"from": 7, "to": 28, "step": 1},
+                         "useTrendFilter": {"values": [true, false]}}},
+    "offsets": ["14m", "6m", "10m"],
+    "attachDelay": "2s"
+  }'
+```
+
+```json
+{
+  "sweepId": "swp_3c1b7e90a4d25f68",
+  "requestId": "5ikYAMIO...",
+  "totalRuns": 132,
+  "gridSize": 44,
+  "shards": 1,
+  "seed": 487221,
+  "queued": true,
+  "offsets": ["6m", "10m", "14m"],
+  "attachDelay": "2s"
+}
+```
+
+What is accepted:
+
+- `offsets` is 2 to 16 values, each one `offset` takes: all durations or all ISO-8601 date-times, and a list that mixes the two
+  is `400`. `0s` is a value like any other, the first data point. `attachDelay` adds to every offset.
+- `offsets` and `offset` together are `400`, and so is `offsets` with `walkForward`.
+- The offsets are sorted by what they resolve to, and two spellings of one value (`90m`, `1h30m`) count once. The same offsets in
+  another order or spelling are the same sweep, and the submit echoes them sorted, one spelling each. Fewer than two different
+  values is `400`.
+- Every parameter vector runs once at every offset, on the same data, so the sweep makes the grid size times the number of offsets
+  runs: `totalRuns`, where `gridSize` is the grid alone. Your plan's grid limit and the platform's ceiling on the
+  runs of one sweep both count `totalRuns`, and a sweep over either is `400`, saying how many vectors, offsets and runs it asked for.
+- `runIx` is `offsetIx × gridSize + vectorIx`: `offsetIx` is the position of the offset in `offsets`, from zero, and `vectorIx`
+  the position of the vector in the grid, which is the same at every offset.
+- A date-time before the data starts, or an offset past the end of the range, is `400`, as for `offset`. An offset the data
+  rules out, but not its range (a capture that ends before it), fails the sweep before any run starts, and `failReason` names the
+  offset.
+
+#### Reading the result
+
+By default the result is the `robust` view (`view: "robust"`), which ranks parameter vectors, not runs:
+
+- Each leaderboard entry is one vector. Its own fields are the row of the vector's **worst offset**: the offset where it scored
+  worst on the objective, which is the lowest Sharpe, Sortino or PnL and, for `maxdd`, the highest drawdown. `runIx`, `offset`
+  and `attachedAt` are that row's, so a client that reads only the top-level fields of an entry reads a valid row, and the
+  worst one. A value that is not a number counts as the worst.
+- `byOffset` holds the vector's row at every offset it has finished, in the order of `offsets`: `offset`, `attachedAt`,
+  `runIx`, `sharpe`, `sortino`, `pnl`, `pnlPct`, `cagr`, `maxDdPct`, `trades`, `winRate`, `belowTradeFloor` and `aborted`.
+  `vectorIx` is the vector's position in the grid, `offsetsDone` the offsets it has a result for, and `complete` says whether
+  that is all of them.
+- `aborted` and `belowTradeFloor` are `true` on an entry when any of its offsets has them.
+- The order is three groups. First the vectors that finished at every offset, then the vectors still missing one
+  (`complete: false`, ranked on the offsets finished so far, so they can move when the rest arrive), then the vectors with an
+  aborted run at any offset. Within a group the order is `ranking`'s, over the worst-offset rows. `rank` runs through the
+  groups in sequence.
+- `leaderboardSize` and `truncated` count vectors. `deflatedSharpe` is worked out over the worst-offset rows and deflated for every
+  run the sweep made, the vectors times the offsets.
+- `offsets`, `gridSize` and `attaches` are at the top level, and `attaches` carries each offset's `attachedAt` and its own `pbo`
+  and `pboSplits`: PBO is worked out over the runs of one offset at a time. The top-level `pbo` is the highest of them.
+- `equityCurve` with `topN` or `topPct` chooses vectors by this ranking, and a chosen vector keeps the curve of each of its
+  offsets: the `runIx` of a `byOffset` row opens it, as [for any trial](equity_curves.md#sweeps-select-retain-and-fetch-curves).
+
+Two other views:
+
+- `?offset=14m` reads the sweep at that offset alone (`view: "offset"`), as a sweep submitted with only that `offset` would read:
+  the rows of that offset, ranked with plateau scores, `deflatedSharpe` over that offset's grid and that offset's `pbo`, with
+  `offset` and `attachedAt` at the top level. The value is matched by what it resolves to (`90m` finds `1h30m`);
+  one that is none of the sweep's offsets is `400`, and the message lists the offsets that are. The rows keep their
+  `runIx`.
+- `order=natural` stays flat: one row per run, every offset, in ascending `runIx`, each row carrying its `offset` and
+  `attachedAt`.
+
+```json
+{
+  "status": "COMPLETED",
+  "view": "robust",
+  "ranking": "plateau",
+  "offsets": ["6m", "10m", "14m"],
+  "attachDelay": "2s",
+  "gridSize": 44,
+  "attaches": [
+    {"offset": "6m",  "attachedAt": 1765966562000, "pbo": 0.31, "pboSplits": 70},
+    {"offset": "10m", "attachedAt": 1765966802000, "pbo": 0.38, "pboSplits": 70},
+    {"offset": "14m", "attachedAt": 1765967042000, "pbo": 0.47, "pboSplits": 70}
+  ],
+  "pbo": 0.47,
+  "pboSplits": 70,
+  "progress": {
+    "done": 132, "total": 132, "aborted": 0,
+    "shardCount": 1, "pendingShards": 0,
+    "failedShards": 0, "retrying": 0, "notStarted": 0
+  },
+  "leaderboardSize": 44,
+  "truncated": false,
+  "leaderboard": [
+    {
+      "runIx": 100, "rank": 1, "vectorIx": 12, "offsetsDone": 3, "complete": true,
+      "offset": "14m", "attachedAt": 1765967042000,
+      "params": {"rsiPeriod": 16, "useTrendFilter": true},
+      "sharpe": 0.92, "plateauScore": 0.74, "neighbourCount": 6,
+      "sortino": 1.18, "pnl": 301.20, "pnlPct": 3.01, "cagr": 0.11,
+      "maxDdPct": 9.8, "trades": 64, "winRate": 0.531,
+      "belowTradeFloor": false, "aborted": false, "runtimeMs": 790,
+      "byOffset": [
+        {"offset": "6m",  "attachedAt": 1765966562000, "runIx": 12,  "sharpe": 1.84, "sortino": 2.10, "pnl": 812.40,
+         "pnlPct": 8.12, "cagr": 0.31, "maxDdPct": 6.4, "trades": 118, "winRate": 0.576,
+         "belowTradeFloor": false, "aborted": false},
+        {"offset": "10m", "attachedAt": 1765966802000, "runIx": 56,  "sharpe": 1.31, "sortino": 1.62, "pnl": 544.70,
+         "pnlPct": 5.45, "cagr": 0.19, "maxDdPct": 7.9, "trades": 91, "winRate": 0.549,
+         "belowTradeFloor": false, "aborted": false},
+        {"offset": "14m", "attachedAt": 1765967042000, "runIx": 100, "sharpe": 0.92, "sortino": 1.18, "pnl": 301.20,
+         "pnlPct": 3.01, "cagr": 0.11, "maxDdPct": 9.8, "trades": 64, "winRate": 0.531,
+         "belowTradeFloor": false, "aborted": false}
+      ]
+    }
+  ],
+  "state": {
+    "contextId": "swp_3c1b7e90a4d25f68",
+    "status": "Completed", "size": 0, "completed": 132,
+    "startTime": "2026-03-18T13:21:28.958Z", "endTime": "2026-03-18T13:21:51.204Z"
+  }
+}
+```
 
 ### A strategy that detaches
 
@@ -391,6 +541,7 @@ instead of one row per parameter point. `ranking` is always `raw`, and no platea
 | Query param | Type | Notes |
 |---|---|---|
 | `objective` | `sharpe` \| `sortino` \| `pnl` \| `maxdd` | defaults to the sweep's own objective |
+| `offset` | string | only for a sweep submitted with [`offsets`](#several-attach-offsets-in-one-sweep): aggregate the runs at this one offset, matched by value as in the result; a value that is none of the sweep's offsets is `400`. Without it each parameter vector counts once, at its worst offset |
 
 Aggregated directly from the sweep's stored rows — no re-run, no engine call — so it works on a
 sweep still in flight (the aggregates then describe whatever finished so far). Aborted runs are
@@ -415,7 +566,8 @@ answers that with two views:
 
 | Field | Notes |
 |---|---|
-| `rowsAnalysed` | rows available when computed; grows while the sweep is still running |
+| `rowsAnalysed` | rows available when computed; grows while the sweep is still running. For a sweep submitted with `offsets` and no `offset`, vectors rather than runs |
+| `view`, `offset` | only for a sweep submitted with `offsets`: `robust` (each vector at its worst offset among those finished so far, a vector with an aborted run at any offset left out) or `offset`, with the `offset` asked for |
 | `marginals` | array of `{param, points: [{value, count, best, mean, worst}]}` |
 | `heatmaps` | array of `{paramA, paramB, cells: [{valueA, valueB, count, best, mean}]}` |
 | `heatmapsTruncated` | `true` when a two-parameter surface was dropped to stay inside the budget |

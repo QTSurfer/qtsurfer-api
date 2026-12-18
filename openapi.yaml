@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.98
+  version: 0.128.99
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1495,6 +1495,10 @@ paths:
         The cost is the reason it is opt-in rather than always on: F folds × N vectors, so a
         4-fold run over a 500-point grid is 2004 backtests where the plain sweep is 500. The
         request is rejected when `folds × totalRuns` exceeds the server's sweep budget.
+
+        Supplying `offsets` runs the same grid at several late attaches in one sweep, and ranks each
+        parameter vector by how it did at its worst offset. It costs the grid times the number of
+        offsets, and cannot be combined with `offset` or with `walkForward`.
       parameters:
         - name: exchangeId
           in: path
@@ -1531,7 +1535,11 @@ paths:
             Invalid sweep specification, a `type` that cannot be swept yet (`funding`), or the
             expanded grid exceeds the server limit. A full `grid` with more combinations than your
             plan allows (`maxSweepCartesian` in `GET /account`) is refused with a message that asks
-            for the `random` or `lhs` sampler.
+            for the `random` or `lhs` sampler. An `offsets` list that cannot be taken is `400` too:
+            fewer than 2 or more than 16 distinct values, durations mixed with date-times, a value
+            outside the data the prepare covers, or the list sent together with `offset` or
+            `walkForward`. A sweep of more runs than the server allows, counted as the grid times its
+            offsets, is `400` as well.
           content:
             application/json:
               schema:
@@ -1613,6 +1621,20 @@ paths:
         or PBO figure is reported: the out-of-sample scores are already the honest number, and
         layering a certification computed over F observations on top of them would overstate what
         was measured.
+
+        A sweep submitted with `offsets` ranks parameter vectors, not runs, and the `view` field on
+        the response says which view it is. The default, `robust`, has one leaderboard entry per
+        vector. The entry's own fields are the vector's **worst offset**: the offset where it scored
+        worst on the objective, which for `maxdd` is the one with the highest drawdown. `byOffset`
+        holds its row at every offset. A vector that holds up at one attach and breaks at another is
+        read at the one where it breaks. Entries come in three groups, each ordered by `ranking` over
+        the worst-offset rows: vectors finished at every offset, then vectors still missing an
+        offset (`complete: false`), then vectors with an aborted run at any offset. A value that is
+        not a number counts as the worst. `aborted` and `belowTradeFloor` on an entry are `true`
+        when any of its offsets has them. `leaderboardSize` and `truncated` count vectors. Pass
+        `offset` to read the sweep at one of its offsets alone (`view: offset`), as a sweep
+        submitted with only that `offset` reads. `order=natural` stays flat: one row per run in
+        `runIx` order, each row carrying its `offset`.
       parameters:
         - name: exchangeId
           in: path
@@ -1661,6 +1683,17 @@ paths:
             type: string
             enum: [plateau, raw]
             default: plateau
+        - name: offset
+          in: query
+          required: false
+          description: >-
+            For a sweep submitted with `offsets`: read the sweep at this one offset. It is matched by
+            value, so `90m` finds `1h30m`; a value that is not one of the sweep's offsets is `400`, and
+            the message lists the ones that are. The response is then the view of a sweep run at that
+            offset alone: that offset's rows, plateau scores, deflated Sharpe over its grid and its own
+            `pbo`, with `view: offset`. It has no effect on a sweep submitted without `offsets`.
+          schema:
+            type: string
       responses:
         '200':
           description: Current sweep snapshot and all currently available result rows for the selected view.
@@ -1668,6 +1701,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExecuteSweepResult'
+        '400':
+          description: >-
+            The `offset` is not one of the sweep's `offsets`; the message lists the ones that are.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
         '403':
           $ref: '#/components/responses/InsufficientScope'
         '404':
@@ -1769,6 +1809,11 @@ paths:
         This is a separate endpoint rather than extra fields on the result view because the
         two-dimensional half is quadratic in the axis count (N axes give N(N-1)/2 surfaces, each
         the product of two axes' value counts) and is not wanted on the poll that drives progress.
+
+        On a sweep submitted with `offsets`, `offset` reads the surfaces at that one offset. Without
+        it each parameter vector counts once, at its worst offset among the ones finished so far,
+        and a vector with an aborted run at any offset is left out, as an aborted run is. The
+        response says which in `view` and `offset`.
       parameters:
         - name: exchangeId
           in: path
@@ -1799,6 +1844,16 @@ paths:
           schema:
             type: string
             enum: [sharpe, sortino, pnl, maxdd]
+        - name: offset
+          in: query
+          required: false
+          description: >-
+            For a sweep submitted with `offsets`: aggregate the runs at this one offset. It is matched
+            by value, so `90m` finds `1h30m`; a value that is not one of the sweep's offsets is `400`,
+            and the message lists the ones that are. Omit it to aggregate each vector at its worst
+            offset. It has no effect on a sweep submitted without `offsets`.
+          schema:
+            type: string
       responses:
         '200':
           description: Sensitivity aggregates over the rows available so far.
@@ -1806,6 +1861,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SweepSensitivity'
+        '400':
+          description: >-
+            The `offset` is not one of the sweep's `offsets`; the message lists the ones that are.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
         '403':
           $ref: '#/components/responses/InsufficientScope'
         '404':
@@ -8327,6 +8389,31 @@ components:
           $ref: '#/components/schemas/EquityCurveRequest'
         offset:
           $ref: '#/components/schemas/LateAttachOffset'
+        offsets:
+          type: array
+          minItems: 2
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/LateAttachOffset'
+          description: |
+            Run the grid at several late attaches in one sweep. Every parameter vector runs once at
+            each offset, attached as `offset` would attach it, and the sweep ranks the vector by how
+            it did at its worst offset.
+
+            2 to 16 values, all durations or all ISO-8601 date-times: a list that mixes the two is
+            `400`. It cannot be sent together with `offset`, nor with `walkForward`. `attachDelay`
+            adds to every offset.
+
+            The values are sorted by what they resolve to, and two spellings of one value (`90m`,
+            `1h30m`) count once, so the same offsets in another order or spelling are the same
+            request; fewer than two different values is `400`. The sweep answers with that sorted
+            list, one spelling each.
+
+            Every offset reads the same data. An offset that falls at or past the end of the data
+            fails the sweep, saying which. The sweep makes the grid size times the number of offsets
+            runs (`totalRuns`).
+          examples:
+            - [6m, 10m, 14m]
         attachDelay:
           $ref: '#/components/schemas/LateAttachDuration'
     LateAttachOffset:
@@ -8450,7 +8537,7 @@ components:
             what lets the requested fold count tile the data at all.
     ExecuteSweepAccepted:
       type: object
-      required: [sweepId, requestId, totalRuns, shards, seed, queued]
+      required: [sweepId, requestId, totalRuns, gridSize, shards, seed, queued]
       properties:
         sweepId:
           type: string
@@ -8460,6 +8547,14 @@ components:
         totalRuns:
           type: integer
           minimum: 1
+          description: >-
+            `gridSize`, or `gridSize` times the number of `offsets` for a sweep submitted with them.
+            On a `walkForward` sweep it stays the size of the grid, and `walkForward.totalRuns` is
+            what the sweep costs.
+        gridSize:
+          type: integer
+          minimum: 1
+          description: The parameter vectors the grid expands to, one run each at every offset.
         shards:
           type: integer
           minimum: 1
@@ -8478,10 +8573,17 @@ components:
           type: string
           description: >-
             The `offset` the sweep attaches at, in one spelling (`1h30m` for `90m`, a date-time in
-            UTC). Present only when the submit carried a late attach.
+            UTC). Present only when the submit carried a late attach with `offset`.
+        offsets:
+          type: array
+          items:
+            type: string
+          description: >-
+            The `offsets` the sweep attaches at, sorted by what they resolve to, one spelling each
+            (`1h30m` for `90m`, a date-time in UTC). Present only when the submit carried `offsets`.
         attachDelay:
           type: string
-          description: The `attachDelay` the sweep attaches at, present with `offset`.
+          description: The `attachDelay` the sweep attaches at, present with `offset` or `offsets`.
     WalkForwardAccepted:
       type: object
       description: >-
@@ -8572,6 +8674,11 @@ components:
             wait entirely; `retrying` and `stalledSeconds` are where that shows up.
     SweepRunRow:
       type: object
+      description: >-
+        One run of a sweep. In the `robust` view of a sweep submitted with `offsets`, an entry
+        stands for a parameter vector instead: its figures, `runIx`, `offset` and `attachedAt` are
+        those of the vector's worst offset (`aborted` and `belowTradeFloor` are true when any of
+        its offsets has them), and `byOffset` holds the vector at every offset.
       required:
         - runIx
         - params
@@ -8590,11 +8697,52 @@ components:
         runIx:
           type: integer
           minimum: 0
-          description: Deterministic zero-based expansion index, stable across shards and ranking.
+          description: >-
+            Deterministic zero-based expansion index, stable across shards and ranking. In a sweep
+            submitted with `offsets` it is `offsetIx × gridSize + vectorIx`, where `offsetIx` is the
+            position of the run's offset in the sweep's `offsets`, from zero.
         rank:
           type: integer
           minimum: 1
           description: Present only in the `ranked` view.
+        offset:
+          type: string
+          description: >-
+            The offset the run attached at, in one spelling (`1h30m` for `90m`, a date-time in UTC).
+            Present only in a sweep submitted with `offsets`.
+        attachedAt:
+          type: integer
+          format: int64
+          description: >-
+            The instant `offset` resolved to, epoch milliseconds: the first data point the strategy
+            saw is the first at or after it. Present with `offset`, once the data of that offset has
+            been read.
+        vectorIx:
+          type: integer
+          minimum: 0
+          description: >-
+            Position of the entry's parameter vector in the grid, `runIx` modulo `gridSize`: the
+            same vector has the same `vectorIx` at every offset. Present only on the entries of the
+            `robust` view.
+        offsetsDone:
+          type: integer
+          minimum: 1
+          description: >-
+            How many offsets this vector has a result for so far, at most the number of `offsets`.
+            Present only on the entries of the `robust` view.
+        complete:
+          type: boolean
+          description: >-
+            `true` when the vector has a result at every offset. A vector that is not complete is
+            ranked on the offsets finished so far, after the complete ones, and can move when the
+            rest arrive. Present only on the entries of the `robust` view.
+        byOffset:
+          type: array
+          description: >-
+            The vector's result at each offset it has finished, in the order of `offsets`. Present
+            only on the entries of the `robust` view.
+          items:
+            $ref: '#/components/schemas/SweepOffsetRow'
         plateauScore:
           type: number
           format: double
@@ -8697,8 +8845,13 @@ components:
             `pnl` over `the maximum absolute drawdown`. Absent when the equity never fell.
         belowTradeFloor:
           type: boolean
+          description: >-
+            On an entry of the `robust` view, `true` when the vector is below the trade floor at any
+            of its offsets.
         aborted:
           type: boolean
+          description: >-
+            On an entry of the `robust` view, `true` when the vector aborted at any of its offsets.
         runtimeMs:
           type: integer
           format: int64
@@ -8750,6 +8903,97 @@ components:
             than a measurement — for a row whose curve was not promoted, the point count is derived
             from the trade count (one equity point per closed trade) instead of being read from the
             store.
+    SweepOffsetRow:
+      type: object
+      description: >-
+        One parameter vector's result at one offset: an element of `byOffset` on an entry of the
+        `robust` view. The figures are those of `SweepRunRow`, in the same units; the parameters are
+        the entry's own.
+      required:
+        - offset
+        - runIx
+        - sharpe
+        - sortino
+        - pnl
+        - pnlPct
+        - cagr
+        - maxDdPct
+        - trades
+        - winRate
+        - belowTradeFloor
+        - aborted
+      properties:
+        offset:
+          type: string
+          description: The offset, in one spelling (`1h30m` for `90m`, a date-time in UTC).
+        attachedAt:
+          type: integer
+          format: int64
+          description: >-
+            The instant `offset` resolved to, epoch milliseconds. Present once the data of that
+            offset has been read.
+        runIx:
+          type: integer
+          minimum: 0
+          description: >-
+            The run's index, `offsetIx × gridSize + vectorIx`: the one `order=natural` and
+            `GET .../runs/{runIx}/equityCurve` use for it.
+        sharpe:
+          type: number
+          format: double
+        sortino:
+          type: number
+          format: double
+        pnl:
+          type: number
+          format: double
+        pnlPct:
+          type: number
+          format: double
+        cagr:
+          type: number
+          format: double
+        maxDdPct:
+          type: number
+          format: double
+        trades:
+          type: integer
+          format: int64
+        winRate:
+          type: number
+          format: double
+        belowTradeFloor:
+          type: boolean
+        aborted:
+          type: boolean
+    SweepOffsetAttach:
+      type: object
+      description: >-
+        One of the offsets of a sweep submitted with `offsets`: where it attached and, once the sweep
+        has finished, how overfit its own runs look.
+      required: [offset]
+      properties:
+        offset:
+          type: string
+          description: The offset, in one spelling (`1h30m` for `90m`, a date-time in UTC).
+        attachedAt:
+          type: integer
+          format: int64
+          description: >-
+            The instant `offset` resolved to, epoch milliseconds: the first data point the strategy
+            saw is the first at or after it. Absent until the data of that offset has been read.
+        pbo:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: >-
+            Probability of backtest overfitting over the runs of this offset alone, as `pbo` on the
+            sweep reads it. Absent while the sweep is still running and where too few runs are there
+            for the statistic to mean anything.
+        pboSplits:
+          type: integer
+          description: How many train/test splits the `pbo` figure was averaged over.
     SweepSensitivity:
       type: object
       description: >-
@@ -8764,9 +9008,22 @@ components:
         objective:
           type: string
           enum: [sharpe, sortino, pnl, maxdd]
+        view:
+          type: string
+          enum: [robust, offset]
+          description: >-
+            Which rows were aggregated: `robust`, one per parameter vector at its worst offset, or
+            `offset`, the runs at the one `offset` asked for. Present only for a sweep submitted
+            with `offsets`.
+        offset:
+          type: string
+          description: >-
+            The offset the aggregates are at, in one spelling. Present with `view: offset`.
         rowsAnalysed:
           type: integer
-          description: Rows available when this was computed. Grows while a sweep is still running.
+          description: >-
+            Rows available when this was computed. Grows while a sweep is still running. In the
+            `robust` view of a sweep submitted with `offsets` it counts vectors, not runs.
         marginals:
           type: array
           items:
@@ -8876,16 +9133,49 @@ components:
           type: string
           description: >-
             The `offset` the sweep attached at, in one spelling (`1h30m` for `90m`, a date-time in
-            UTC). Present only for a sweep with a late attach, once its data has been read.
+            UTC). Present only for a sweep with a late attach, once its data has been read. For a
+            sweep submitted with `offsets`, present only with `view: offset`, as the offset asked
+            for.
         attachDelay:
           type: string
-          description: The `attachDelay` the sweep attached at, present with `offset`.
+          description: >-
+            The `attachDelay` the sweep attached at, present with `offset`; for a sweep submitted
+            with `offsets`, with `offsets`.
         attachedAt:
           type: integer
           format: int64
           description: >-
             The instant the late attach resolved to, epoch milliseconds: the first data point the
             strategy saw is the first at or after it. Present with `offset`.
+        view:
+          type: string
+          enum: [robust, offset]
+          description: >-
+            Present only for a sweep submitted with `offsets`. `offset` when `?offset=` selected one
+            offset: the sweep as that offset alone would read. `robust` otherwise: the ranked view
+            has one entry per parameter vector, read at its worst offset, with `byOffset`.
+        offsets:
+          type: array
+          items:
+            type: string
+          description: >-
+            The offsets the sweep attaches at, sorted by what they resolve to, one spelling each
+            (`1h30m` for `90m`, a date-time in UTC). Present only for a sweep submitted with
+            `offsets`.
+        gridSize:
+          type: integer
+          minimum: 1
+          description: >-
+            The parameter vectors the grid expands to; every offset runs all of them, so a sweep
+            makes `gridSize` times the number of `offsets` runs. Present only for a sweep
+            submitted with `offsets`.
+        attaches:
+          type: array
+          description: >-
+            One element per offset, in the order of `offsets`: where it attached and its own `pbo`.
+            Present only for a sweep submitted with `offsets`.
+          items:
+            $ref: '#/components/schemas/SweepOffsetAttach'
         ranking:
           type: string
           enum: [plateau, raw]
@@ -8904,9 +9194,15 @@ components:
             median out-of-sample. Above ~0.5 the sweep is selecting noise, whatever its top row
             says. Computed once when the last shard finishes, so it is absent while the sweep is
             still running and on sweeps too small for the statistic to mean anything.
+
+            For a sweep submitted with `offsets` it is worked out over the runs of each offset on
+            its own (see `attaches`). With `view: robust` it is the highest of them, the one of the
+            most overfit offset, and with `view: offset` it is that offset's.
         pboSplits:
           type: integer
-          description: How many train/test splits the `pbo` figure was averaged over.
+          description: >-
+            How many train/test splits the `pbo` figure was averaged over; with `offsets`, the
+            splits of the offset `pbo` comes from.
         failReason:
           type: string
           description: >-
@@ -8924,12 +9220,20 @@ components:
           $ref: '#/components/schemas/SweepProgress'
         leaderboardSize:
           type: integer
-          description: Total result rows currently available.
+          description: >-
+            Total result rows currently available. In the ranked `robust` view, the parameter vectors
+            that have a result at any offset, not the runs.
         truncated:
           type: boolean
           description: True only when the ranked view exceeds its display limit.
         leaderboard:
           type: array
+          description: >-
+            The rows of the selected view. In the ranked `robust` view, one entry per parameter
+            vector, each a `SweepRunRow` read at the vector's worst offset, with `byOffset`:
+            vectors with a result at every offset first, then those still missing one
+            (`complete: false`), then those with an aborted run at any offset, each group ordered
+            by `ranking`. With `order=natural`, one row per run.
           items:
             $ref: '#/components/schemas/SweepRunRow'
         walkForward:
