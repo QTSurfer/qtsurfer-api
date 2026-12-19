@@ -548,8 +548,10 @@ without segments); `getVenueType()` (the enum `VenueType`: `CEX`, `DEX`) and `ge
 `"kline"` or `"funding"`) as the same values in text; `getInstrumentCount()`, `getInstrument(int)` (the symbol),
 `hasInstrument(String)` and `instrumentList()`; `isWarmingUp()`; `getData(String)` (the text the notice that made the
 attachment carried under that key, `""` when it carried none), `hasData(String)`, `getDataCount()` and `getDataKey(int)` (the
-keys, in alphabetical order), all empty for an attachment that does not come from a notice and in a backtest (see [What the
-strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)); and `getReason()`, never `null`: `""` on an attach and, on
+keys, in alphabetical order), all empty for an attachment that does not come from a notice (see [What the
+strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)); in a backtest or a sweep they answer from the
+request's `attachContext`, and are empty without it (see [Notice data in a backtest or a sweep](#notice-data-in-a-backtest-or-a-sweep));
+and `getReason()`, never `null`: `""` on an attach and, on
 a detach, one of `REASON_OWNER`, `REASON_REFUSED`, `REASON_POOL_GONE`, `REASON_CAPACITY`, `REASON_FUNDS` or `REASON_STRATEGY` (as text:
 `"OWNER"`, ...). A source dropped for lack of data, and a `dex` pool of a pair the run already reads (`SAME_PAIR` on the attachment), arrive as `REASON_REFUSED`.
 
@@ -658,13 +660,115 @@ dropped, like any signal about replayed time. A `RuntimeException` they throw is
 Indicators of a new instrument start empty: a source attached with `warmFrom` replays that many seconds of the feed to the
 strategy before its first live event, as at start, and `isWarmingUp()` tells you it is coming. The strategy's memory
 (fields, a `StateStore`) lasts while the run has at least one source attached; when the last one is detached it is
-released, and the next attach starts clean. A backtest calls `onAttach` once before its first event, with its own source,
-and `onDetach` once after its last, also when it ends before its data does (cancelled, out of time or failed).
+released, and the next attach starts clean. A backtest calls `onAttach` once before its first event, with its own source
+(and the request's `attachContext`, if it sent one), and `onDetach` once after its last, also when it ends before its data does
+(cancelled, out of time or failed).
 
 `onDetach` runs when a source is detached while the run goes on: by you, or by the platform, with the reason that says
 why. It does **not** run when the run stops or fails: a stop is not a point in the run's data, so nothing a hook emitted
 then could be tied to the events the run had read. To act before a run ends, closing its open positions for instance, send
 it a command ([Receiving commands](#receiving-commands)) and stop the run once the command has been applied.
+
+### Notice data in a backtest or a sweep
+
+A backtest has no notice, so the data comes from its request: `attachContext`, a map of text with the limits of a notice's
+`data` (up to 32 entries, keys such as `risk.score`, values of 1 to 256 characters). The strategy reads it in `onAttach`
+through the same four methods as live, `getData`, `hasData`, `getDataCount` and `getDataKey`, and a sweep gives the same map
+to every run of its grid, at every offset and in every fold ([a backtest](backtest_execute.md#notice-data-in-a-backtest),
+[a sweep](backtest_sweep.md#notice-data-in-a-sweep)). Without `attachContext` they answer `""`, `false` and `0`. The other fields of the
+context (`getId()`, `getExchange()`, the instruments) are what a backtest gives them, with or without it.
+
+A strategy that does not trade a source its provider scored as too risky reads `risk.score` and keeps it per instrument,
+enters once, and leaves on a target or a stop. A score above `maxRisk` keeps it out. A request without `attachContext`, or with
+a score that is missing or not a number, keeps `-1`, which does not gate, so the same strategy runs unchanged without the data:
+
+```java
+import com.wualabs.qtsurfer.engine.core.Kline;
+import com.wualabs.qtsurfer.engine.core.KlineInterval;
+import com.wualabs.qtsurfer.engine.core.instrument.Instrument;
+import com.wualabs.qtsurfer.engine.strategy.AbstractKlineStrategy;
+import com.wualabs.qtsurfer.engine.strategy.StrategyContext;
+import com.wualabs.qtsurfer.engine.strategy.event.signal.BuySignal;
+import com.wualabs.qtsurfer.engine.strategy.event.signal.SellSignal;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+public class RiskGate extends AbstractKlineStrategy {
+
+    private final double maxRisk = 70;             // highest risk.score the strategy trades
+    private final double sizePct = 5;              // entry size, percent of the funds
+    private final double takeProfitPct = 5;        // gain over the entry that sells and detaches
+    private final double stopLossPct = 3;          // loss under the entry that sells and detaches
+
+    private final Map<String, Integer> risks = new HashMap<>();    // by instrument symbol
+    private final Map<String, Double> entries = new HashMap<>();   // the price of each open entry
+    private final Set<String> done = new HashSet<>();
+
+    @Override
+    public KlineInterval getInterval() {
+        return KlineInterval.s1;                   // the candles the strategy reads
+    }
+
+    // The request's attachContext reaches the strategy here, as a notice's data does live. A missing or
+    // unreadable score keeps -1, which does not gate.
+    @Override
+    public void onAttach(StrategyContext context) {
+        if (context.getInstrumentCount() == 0) {
+            return;
+        }
+        int risk = -1;
+        try {
+            risk = (int) Double.parseDouble(context.getData("risk.score"));
+        } catch (NumberFormatException notANumber) {
+            // no score, or text that is not one: the strategy is not gated
+        }
+        risks.put(context.getInstrument(0), risk);
+    }
+
+    @Override
+    public void onDetach(StrategyContext context) {
+        if (context.getInstrumentCount() > 0) {
+            risks.remove(context.getInstrument(0));
+        }
+    }
+
+    // Enters once, unless the score is above maxRisk, and leaves on a target or a stop.
+    @Override
+    public void update(Kline kline) {
+        super.update(kline);
+        Instrument instrument = kline.getInstrument();
+        String symbol = instrument.symbol();
+        if (done.contains(symbol)) {
+            return;
+        }
+        double price = kline.getClose().doubleValue();
+        Double entry = entries.get(symbol);
+
+        if (entry == null) {
+            if (risks.getOrDefault(symbol, -1) > maxRisk) {
+                return;                            // too risky: this run never enters
+            }
+            emitSignal(new BuySignal(this, instrument, price).setSizePercent(sizePct));
+            entries.put(symbol, price);
+            return;
+        }
+
+        double gainPct = (price / entry - 1.0) * 100.0;
+        if (gainPct >= takeProfitPct || gainPct <= -stopLossPct) {
+            emitSignal(new SellSignal(this, instrument, price));   // close what the strategy holds first
+            entries.remove(symbol);
+            done.add(symbol);
+            detach(instrument);                                    // then leave the source
+        }
+    }
+}
+```
+
+Run it with `"attachContext": {"risk.score": "72"}` and it never enters; with `"risk.score": "40"`, or with no
+`attachContext`, it trades. The same strategy in QTScript is under [Notice data in a backtest or a
+sweep](qtscript.md#notice-data-in-a-backtest-or-a-sweep).
 
 ### A strategy that leaves a source
 

@@ -632,9 +632,9 @@ Inside either body `$context` is the attachment, with these accessors and nothin
 | `$context.hasInstrument("BTC/USDT")` | whether it reads that instrument |
 | `$context.isWarmingUp()` | whether the attachment has a warm-up to replay (`warmFrom` above `0`) |
 | `$context.getReason()` | never `null`: `""` in `onAttach`; in `onDetach` one of `"OWNER"`, `"REFUSED"`, `"POOL_GONE"`, `"CAPACITY"`, `"FUNDS"` or `"STRATEGY"`. A source dropped for lack of data, and a `dex` pool of a pair the run already reads (`SAME_PAIR` on the attachment), arrive as `"REFUSED"` |
-| `$context.getData("signal.score")` | the value the notice that made this attachment carried under that key, a `String`; `""` when it carried none, and for an attachment that does not come from a notice |
-| `$context.hasData("signal.score")` | whether the notice carried that key |
-| `$context.getDataCount()`, `$context.getDataKey(i)` | how many entries the notice carried, and the `i`th key, in alphabetical order |
+| `$context.getData("signal.score")` | the value the notice that made this attachment carried under that key, a `String`; `""` when it carried none, and for an attachment that does not come from a notice. In a backtest or a sweep, the value of that key in the request's `attachContext`, and `""` without one |
+| `$context.hasData("signal.score")` | whether the notice (in a backtest or a sweep, the `attachContext`) carried that key |
+| `$context.getDataCount()`, `$context.getDataKey(i)` | how many entries the notice (or the `attachContext`) carried, and the `i`th key, in alphabetical order |
 
 The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: text values, as they
 were sent (see [What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A strategy that
@@ -723,13 +723,82 @@ onDetach {
 
 The strategy's memory (a `param` you changed, a `StateStore`) lasts while the run has at least one source attached; when
 the last one is detached it is released, and the next attach starts clean. A backtest calls `onAttach` once before its
-first event, with its own source, and `onDetach` once after its last, also when it ends before its data does (cancelled,
-out of time, failed, or because the strategy detached, which tells it `"STRATEGY"`).
+first event, with its own source (and the request's `attachContext`, if it sent one), and `onDetach` once after its last,
+also when it ends before its data does (cancelled, out of time, failed, or because the strategy detached, which tells it
+`"STRATEGY"`).
 
 `onDetach` runs when a source is detached while the run goes on: by you, or by the platform, with the reason that says
 why. It does **not** run when the run stops or fails: a stop is not a point in the run's data, so nothing a hook emitted
 then could be tied to the events the run had read. To act before a run ends, closing its open positions for instance, send
 it a command ([Handling a command](#handling-a-command)) and stop the run once the command has been applied.
+
+### Notice data in a backtest or a sweep
+
+A backtest has no notice, so the data comes from its request: `attachContext`, a map of text with the limits of a notice's
+`data` (up to 32 entries, keys such as `risk.score`, values of 1 to 256 characters). The strategy reads it in `onAttach`
+through the same four accessors as live, `$context.getData`, `$context.hasData`, `$context.getDataCount` and
+`$context.getDataKey`, and a sweep gives the same map to every run of its grid, at every offset and in every fold
+([a backtest](backtest_execute.md#notice-data-in-a-backtest), [a sweep](backtest_sweep.md#notice-data-in-a-sweep)). Without
+`attachContext` they answer `""`, `false` and `0`. The other fields of `$context` (`getId()`, `getExchange()`, the
+instruments) are what a backtest gives them, with or without it.
+
+A strategy that does not trade a source its provider scored as too risky reads `risk.score` and keeps it per instrument,
+enters once, and leaves on a target or a stop. A score above `maxRisk` keeps it out. A request without `attachContext`, or with
+a score that is missing or not a number, keeps `-1`, which does not gate, so the same strategy runs unchanged without the data:
+
+```
+strategy "Risk gate" kline
+
+param maxRisk       = 70  "Highest risk.score the strategy trades"
+param sizePct       = 5   "Entry size, percent of the funds"
+param takeProfitPct = 5   "Gain over the entry that sells and detaches (percent)"
+param stopLossPct   = 3   "Loss under the entry that sells and detaches (percent)"
+
+// The request's attachContext reaches the strategy here, as a notice's data does live. The score is kept per
+// instrument in the global store as an integer; a missing or unreadable score keeps -1, which does not gate.
+onAttach {
+  if ($context.getInstrumentCount() == 0) return;
+  int risk = -1;
+  try {
+    risk = (int) Double.parseDouble($context.getData("risk.score"));
+  } catch (NumberFormatException notANumber) {
+    // no score, or text that is not one: the strategy is not gated
+  }
+  $globalStore.setState("risk:" + $context.getInstrument(0), risk);
+}
+
+onDetach {
+  if ($context.getInstrumentCount() > 0) {
+    $globalStore.clear("risk:" + $context.getInstrument(0));
+  }
+}
+
+// One-second window on the price: enters once, unless the score is above maxRisk, and leaves on a target or a stop.
+Main s1 {
+  if (store.is("done")) return;
+  int risk = (Integer) $globalStore.getState("risk:" + instrument.symbol(), -1);
+
+  if (!store.is("long")) {
+    if (risk > maxRisk) return;                // too risky: this run never enters
+    emitBuy(price, sizePct);
+    store.set("long");
+    store.setState("entry", price);
+    return;
+  }
+
+  double gainPct = (price / (Double) store.getState("entry", 0.0) - 1.0) * 100.0;
+  if (gainPct >= takeProfitPct || gainPct <= -stopLossPct) {
+    emitSell(price);
+    store.unset("long");
+    store.set("done");
+    detach();
+  }
+}
+```
+
+Run it with `"attachContext": {"risk.score": "72"}` and it never enters; with `"risk.score": "40"`, or with no
+`attachContext`, it trades. The same strategy in Java is under [Notice data in a backtest or a
+sweep](strategy_coding.md#notice-data-in-a-backtest-or-a-sweep).
 
 ### A strategy that leaves a source
 

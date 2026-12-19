@@ -186,6 +186,13 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
 {
   "runId": "6TzAPiPpsOWwBLdLBZCxwH",
   "stage": "SANDBOX",
+  "runInfo": {
+    "engineVersions": ["x.y.z"],
+    "apiVersion": "x.y.z",
+    "contractVersion": "x.y.z",
+    "firstDataAt": 1758326400000,
+    "configHash": "sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24"
+  },
   "accounts": [{
     "currency": "USDT",
     "initialFunding": 1000.0,
@@ -197,6 +204,10 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
     "totalPnl": 0.44,
     "trades": 1,
     "gaps": 0,
+    "effective": {
+      "emulator": {"kind": "classic"},
+      "economy": {"funding": 1000.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "percentAmountToLock": 20.0}
+    },
     "openPositions": [{
       "instrument": "ETH/USDT", "base": 0.05948, "cost": 160.0,
       "markPrice": 2704.25, "markedAtMs": 1758330120000, "unrealisedPnl": 0.85
@@ -223,6 +234,9 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
 | `gaps` | Times open positions were lost because the run was restarted with them open (see [Gaps](#gaps)). |
 | `openPositions` | What is held now: `base` in the base asset, `cost` in the account's currency. It is valued as it stands at its instrument's price in the account's latest mark: `markPrice` (that price), `markedAtMs` (when) and `unrealisedPnl` (`base` times `markPrice`, minus `cost`). Only a position whose instrument was not in that mark (opened since) has none of those three, until the next one. |
 | `kpi` | The same KPIs a backtest reports, over the trades closed so far; absent until the first one. |
+| `effective` | What the account trades on, with every default filled in: its `emulator` and its `economy`. See [Run info](#run-info). Absent for an account that has not recorded it. |
+
+`runInfo` says what produced the run, see [Run info](#run-info).
 
 The KPIs use the backtest's units: `winRate` and `cagr` are ratios (`0.15` = 15%);
 `pnlTotalPercent` and `maxDrawdownPercent` are percentages (0–100 scale); `sharpeRatio` and
@@ -327,6 +341,64 @@ with what it realised, so here they are the instrument's own. Read
 `GET /live/{runId}/paper/equity?instrument=ETH/USDT` for the curve of one of them (see [The equity
 curve](#the-equity-curve)).
 
+## Run info
+
+`runInfo` says what produced a run, so two runs can be told apart, or told to have been asked the same
+question, without keeping the request next to them. It is in [`GET /live/{runId}/paper`](#reading-an-account),
+in [`GET /live/{runId}/paper/summary`](#totals-get-liverunidpapersummary) and in each group of
+[`GET /live/paper/summary?groupBy=run`](#totals-get-livepapersummary). A total over the runs of a strategy, or
+over an instrument, has none: it adds runs and says nothing of what produced them. It is the
+[`runInfo` of a backtest](backtest_execute.md#run-info) without `emulator` and `economy`, which a paper run has
+per account (see [What an account trades on](#what-an-account-trades-on-effective)). A field that does not
+apply is left out; none is ever `null`.
+
+| Field | Notes |
+|---|---|
+| `engineVersions` | the versions of the engine that have run it, each once, in ascending order of version (each part compared as a number, so a version ending in 9 comes before one ending in 10). More than one when the run was started again by another version. Absent, and never an empty list, for a run that was started before the versions were recorded |
+| `apiVersion` | the version of the API that answered |
+| `contractVersion` | the version of this contract that the API implements |
+| `firstDataAt` | the market time of the first data point the strategy received, epoch milliseconds like the one of a [backtest](backtest_execute.md#run-info). The warm-up replay counts: the data a run is replayed from before it starts ([`warmFrom`](live.md#warming-up-warmfrom)) is data the strategy received, so `firstDataAt` can precede the run's start. When the run was started more than once, the earliest. Absent until the run has read data |
+| `configHash` | a fingerprint of the configuration: `sha256:` and 64 lower case hexadecimal digits |
+
+```json
+"runInfo": {
+  "engineVersions": ["x.y.z"],
+  "apiVersion": "x.y.z",
+  "contractVersion": "x.y.z",
+  "firstDataAt": 1758326400000,
+  "configHash": "sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24"
+}
+```
+
+- **`configHash` says whether two runs hold the same configuration.** It is made of the strategy and the
+  [`paper` block](#starting-a-run-with-paper-trading) it was started with. It is made of the values and not of the
+  text of the request: leaving out a setting that has a default and sending that default give the same value
+  (`initialFunding`, the fee rates, `feeLeg`, `accounts`, and `emulator`, where leaving it out is `auto`), and so do
+  two requests that differ in the order of the keys. The exception is `percentAmountToLock`: left out, the size of an
+  entry depends on the strategy and on the account mode, so it is not the same as sending any value. The
+  instruments and sources the run reads are not among its inputs: attaching or detaching them never changes it, and
+  it is the same for the whole life of the run, whether it waits or reads any instruments. The
+  strategy `params` of the run, its name, its visibility, its stage and the `output` of its `paper` block are not
+  among its inputs, and neither are the versions of the engine, the API and the contract, so an upgrade does not
+  change it by itself. It is not a signature, and says nothing about what the run did.
+- **`apiVersion`, `contractVersion` and `configHash` are always there.**
+- **A run that was started before these were recorded** has no `engineVersions` and no `firstDataAt` until it is
+  started again, and its accounts can lack `effective` until then. After that start, `firstDataAt` is the first
+  data point of that start, not of the run's first one.
+
+### What an account trades on: `effective`
+
+Each account says what it trades on: `effective`, with the `emulator` and the `economy` of a backtest's
+[`runInfo`](backtest_execute.md#run-info), in the same form and with every default filled in. The `paper` block
+you start a run with says what you asked for; `effective` says what the account does.
+
+| Field | Notes |
+|---|---|
+| `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the account trades on, with every default filled in. For a run that named none, or left it to its sources (`auto`), the kind that was picked for this account when it opened: `{"kind": "classic"}`, the default execution, on an exchange, and the pool's on a pool |
+| `economy` | `funding` (the account's own `initialFunding`), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock`: the share of the account each entry locks when the strategy does not size it itself, which is the one of the `paper` block, and without one the default of the account mode (10 on a shared account, `100` with an account per instrument, see [Sizing](#starting-a-run-with-paper-trading)). `buyFee` and `sellFee` are the fees the account is charged: with the `classic` emulator and its default `feeModel`, `fixed`, its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
+
+With an account per instrument each account has its own `effective`.
+
 ## Totals: `GET /live/{runId}/paper/summary`
 
 One total per quote currency, the same shape whether the run has a shared account or one account per
@@ -340,6 +412,13 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/summary?windows=24h
 {
   "runId": "6TzAPiPpsOWwBLdLBZCxwH",
   "stage": "SANDBOX",
+  "runInfo": {
+    "engineVersions": ["x.y.z"],
+    "apiVersion": "x.y.z",
+    "contractVersion": "x.y.z",
+    "firstDataAt": 1758326400000,
+    "configHash": "sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24"
+  },
   "accountMode": "currency",
   "totals": [{
     "currency": "USDT", "accounts": 1, "capitalAllocated": 1000.0,
@@ -356,6 +435,7 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper/summary?windows=24h
 
 | field | meaning |
 |---|---|
+| `runInfo` | what produced the run, the same as in [`GET /live/{runId}/paper`](#run-info). |
 | `accountMode` | `currency` (one shared account per quote currency) or `instrument` (one account per instrument). |
 | `accounts` | How many accounts the total adds up. |
 | `capitalAllocated` | Their `initialFunding` added. |
@@ -698,7 +778,7 @@ and `partial: true` when a value is missing.
 
 | `groupBy` | answer |
 |---|---|
-| `run` (default) | `groups`: `runId`, `strategyId`, `name`, `state`, `accountMode`, `totals`, one per run. |
+| `run` (default) | `groups`: `runId`, `strategyId`, `name`, `state`, `accountMode`, [`runInfo`](#run-info), `totals`, one per run. |
 | `strategy` | `groups`: `strategyId`, `runs`, `totals`, the accounts of a strategy's runs added. |
 | `instrument` | `instruments`: `currency`, `instrument`, `runs`, `trades`, `wins`, `losses`, `winRate`, the trade outcome (`grossProfit` to `expectancy`, as in the totals), `realisedPnl`, `unrealisedPnl`, `totalPnl`, an instrument added across every run selected. |
 

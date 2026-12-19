@@ -7,6 +7,73 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.101] — 2026-12-19
+
+### Added
+
+- A backtest and a sweep can give the strategy the data a notice carries live: `attachContext` on `execute` and
+  on `executeSweep`, a flat map of text to text with the limits of a notice's `data` (up to 32 entries, keys such as
+  `risk.score`, string values of 1 to 256 characters). The strategy reads it in `onAttach` through `getData`,
+  `hasData`, `getDataCount` and `getDataKey` (`$context` in QTScript), as it does live; without it they answer `""`,
+  `false` and `0`, as before. The other fields of the strategy's context are unchanged. A key or value outside the
+  limits is `400`, and `{}` or `null` is the same as leaving the field out.
+- It is part of the job or the sweep: the same request with another `attachContext` is another `jobId` or `sweepId`,
+  and a request without it keeps the id it had. A sweep gives the same map to every run, at every offset of `offsets`
+  and in every `walkForward` fold. `executeSweepGroup` does not take it yet and answers `400`.
+- The result of `execute`, and the `202` and the result of `executeSweep`, echo `attachContext` as sent, and have none
+  when the request sent none.
+- The Java and QTScript guides, and the signals guide, no longer say that a backtest has no notice data: each has a
+  strategy that skips a source above a `risk.score` threshold, run with and without `attachContext`.
+- Every result says what produced it: `runInfo`, in the result of `execute`, in every view of the result of
+  `executeSweep` (the ranked list, `?offset=`, walk-forward) and in the result of `executeSweepGroup`. It has
+  `engineVersions` (always a list, each version once, in ascending order of version, each part compared as a number;
+  more than one when a sweep or a group was computed by more than one), `apiVersion`, `contractVersion`, `emulator`
+  (`{"kind": "classic"}` when the request named none), `economy` (`funding`, `buyFee`, `sellFee`, `feeLeg`,
+  `percentAmountToLock`, every default filled in; the fees are the ones charged: with the `classic` emulator, which
+  `auto` with `venue: cex` stands for, and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and
+  `sellFeeRate` when its `params` give them and otherwise the rate the run has for that side; with a `feeModel` that
+  has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`, as for a pool, and the `params` of the
+  `emulator` hold the fees; a pool emulator has no fee rates and `feeLeg` is `QUOTE`; a field that a parameter of a
+  sweep sets for each run is left out), `firstDataAt` (epoch milliseconds, like `attachedAt`;
+  only in the result of `execute`) and `configHash` (`sha256:` and 64 lower case hexadecimal digits). A field that does
+  not apply is left out, and none is ever `null`. `configHash` is a fingerprint of the values the run used, not of the
+  text of the request: a default left out and sent explicitly give the same value, and so does a different key order;
+  the versions are not among its inputs. A result that predates the block does not have it.
+- `byDataset` of a vector of `executeSweepGroup` has `entered` in every cell: `true` when the run did not abort and
+  closed at least one trade, the rule `entries` counts by.
+- A paper run says what produced it too: `runInfo` in `GET /live/{runId}/paper`, in `GET /live/{runId}/paper/summary`
+  and in each group of `GET /live/paper/summary` with `groupBy=run` (a group of a strategy or an instrument adds runs
+  and has none). It is the `runInfo` of a backtest without `emulator` and `economy`: `engineVersions` (each version
+  that has run it once, in ascending order of version; more than one when the run was started again by another),
+  `apiVersion`, `contractVersion`, `firstDataAt` (epoch milliseconds, the first data point the strategy was given; the
+  data a run is replayed from before it starts counts) and `configHash` (`sha256:` and 64 lower case hexadecimal
+  digits). `apiVersion`, `contractVersion` and `configHash` are always there; `engineVersions` and `firstDataAt` are
+  left out, never an empty list or `null`, for a run that was started before they were recorded until it is started
+  again (and `firstDataAt` is then the first data point of that start). `configHash` is made of the strategy and the
+  `paper` block it was started with: leaving out `accounts` or `emulator` (which is `auto`) and sending that value
+  give the same hash, `percentAmountToLock` left out is not any value, and the
+  `output` is not an input; the instruments and sources the run reads are not either, so attaching or detaching them
+  never changes it, and neither do the versions, the strategy `params`, the name and the visibility.
+- Each account of `GET /live/{runId}/paper` says what it trades on: `effective`, with the `emulator` and the `economy`
+  of a backtest's `runInfo`, every default filled in: for a run that named no emulator, or left it to its sources
+  (`auto`), the kind picked for the account when it opened (`{"kind": "classic"}`, the default execution, on an
+  exchange), and `percentAmountToLock` is the share an entry locks when the strategy does not size it itself, which
+  without one in the `paper` block is the default of the account mode. It is left out for an account that has not recorded it, which a run
+  started before this can lack until it is started again.
+
+### Changed
+
+- `winRate` and `profitRatio` of a vector of `executeSweepGroup` (0.128.100) are left out when they have no value
+  instead of being `null`, and are no longer required: `winRate` when the vector has no entries (`entries: 0`),
+  `profitRatio` when it has none and when no entry lost (which still ranks as the best; `entries` tells the two
+  apart). No field of a leaderboard entry or of a `byDataset` cell is ever `null`. A client that read these keys as
+  always present will find them missing for those vectors.
+
+### Fixed
+
+- `ExecutionEmulator` said that `execute` refuses `emulator` with `400`. It accepts it, runs on it and returns it in
+  `emulator` of the result, and so the description says now.
+
 ## [0.128.100] — 2026-12-18
 
 ### Added

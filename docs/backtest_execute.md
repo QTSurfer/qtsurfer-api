@@ -194,7 +194,8 @@ date range are recovered from the prepare job, not sent again. Works unchanged f
 dataset-backed prepare. Same `(prepareJobId, strategyId, storeSignals, equityCurve, baseConfig,
 params)` → same `jobId` (idempotent) while the platform computes it with the same engine; after an
 engine upgrade it is a new job, computed again. Two different `params` vectors over one prepare are
-two different jobs, and `9` and `9.0` are the same one.
+two different jobs, and `9` and `9.0` are the same one. An [`attachContext`](#notice-data-in-a-backtest), when you send
+one, is part of the job too, and a request without it has the `jobId` it always had.
 
 **A backtest runs over one instrument**: the one the prepare named, or the dataset's own. The strategy
 is fed that instrument's ticks and no other: `getInstruments()` lists only it, so another instrument
@@ -295,6 +296,42 @@ curl -X POST https://api.qtsurfer.net/v1/backtest/user/ticker/execute \
 # results: {..., "offset": "14m", "attachDelay": "2s", "attachedAt": 1765967042000}
 ```
 
+### Notice data in a backtest
+
+Live, a notice can carry `data`: text its provider sends with the alert, such as a score, which the strategy reads in
+`onAttach` ([What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A backtest has
+no notice, so it takes the same text from its request. `attachContext` is a flat map of text to text, and the strategy
+reads it in `onAttach` through the accessors it reads a notice's `data` with: `getData`, `hasData`, `getDataCount` and
+`getDataKey` in Java ([Notice data in a backtest or a sweep](strategy_coding.md#notice-data-in-a-backtest-or-a-sweep)),
+`$context.getData(...)` and its three siblings in QTScript ([the same, in QTScript](qtscript.md#notice-data-in-a-backtest-or-a-sweep)).
+That is how a strategy that gates on what a provider says, such as `risk.score`, is tried over a capture: once with the
+score the provider would have sent, once with another, once without.
+
+- **The limits are those of a notice's `data`.** Up to 32 entries; each key lower case, starting with a letter and made of
+  letters, digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters; each value a string of 1 to 256
+  characters with no control characters. A number is sent as text (`"72"`), and a value that is not a string is `400`. So
+  is a map outside any other limit: the message says what is wrong, and nothing is created.
+- **`{}` and `null` are the same as leaving it out.** The strategy reads no data, the `jobId` is the one the request would
+  have without the field, and the result has no `attachContext`.
+- **Only what you send changes.** The other fields of the context the strategy is given (`getId()`, `getExchange()`,
+  `getSegment()`, its instrument) are what a backtest gives it today, with or without `attachContext`.
+- **It is part of the job.** The same request with another `attachContext` is another job, and the same entries in another
+  order are the same one. A request without `attachContext` keeps the `jobId` it had before the field existed.
+- **It works with a late attach.** `onAttach` runs, with the data, on the data point where the strategy attaches.
+- **The result says what the strategy was given.** `attachContext` comes back in the result, as sent, and is absent when the
+  request carried none.
+
+```bash
+curl -X POST https://api.qtsurfer.net/v1/backtest/user/ticker/execute \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"prepareJobId":"5ikYAMIO...","strategyId":"2ul144qe9tlwzu5anhwvc6","attachContext":{"risk.score":"72"}}'
+# → 202 {"jobId": "6dRw2Zk8..."}
+# results: {..., "attachContext": {"risk.score": "72"}}
+```
+
+A [sweep](backtest_sweep.md#notice-data-in-a-sweep) takes the same field.
+
 ### Request body
 
 | Field | Type | Notes |
@@ -307,6 +344,7 @@ curl -X POST https://api.qtsurfer.net/v1/backtest/user/ticker/execute \
 | `params` | object | optional, at most 64 entries. Flat map of strategy property name → scalar (number, string or boolean). Keys are the `name` declared on `@StrategyProperty` (not necessarily the Java field it annotates) — `GET`/`POST /strategy` returns `declaredProperties` for the valid names. An unknown key fails the job rather than silently running at defaults. Omit a key to leave it at its default; `null` is not a value. Arrays are rejected — a list is a sweep axis, this endpoint runs exactly one vector. `strategyId`, `storeSignals`, `equityCurve`, `backtestEnabled`, `backtestFakeExecution` are reserved (they configure the job, not the strategy) |
 | `offset` | string | optional — attach late: a duration after the first data point (`10m`, `1h30m`) or an ISO-8601 date-time. See [attaching late](#attaching-late-as-live-does) |
 | `attachDelay` | string | optional, default `0s` — a duration from the notice to the first data point; adds to `offset` |
+| `attachContext` | object | optional — text the strategy reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, lower-case keys such as `risk.score` (at most 64 characters), string values of 1 to 256 characters. `{}` or `null` is the same as leaving it out. See [notice data in a backtest](#notice-data-in-a-backtest) |
 
 ### Example
 
@@ -338,7 +376,7 @@ curl -X POST https://api.qtsurfer.net/v1/backtest/binance/ticker/execute \
 # → 202 {"jobId": "7pQx91Ab..."}
 ```
 
-Errors: `400` invalid request, or a `type` that can't be executed yet (`funding`) · `404` prepare job
+Errors: `400` invalid request, an `attachContext` outside its limits, or a `type` that can't be executed yet (`funding`) · `404` prepare job
 not found or expired · `402` the strategy uses the pro indicators and your plan does not include them, see
 [the pro indicators and your plan](qtscript.md#the-pro-indicators-and-your-plan) · `409` the strategy, as it was
 compiled, no longer works with the current version of the platform (a release removed something it calls): nothing is
@@ -365,6 +403,8 @@ plus `state.status`, not off "not 202 anymore".
 | `equityCurve` | [`EquityCurveResult`](equity_curves.md) — present under the same condition as the yield metrics |
 | `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the run traded on, with every default filled in. Absent when the request named none |
 | `params` | the strategy properties this run was given, echoed back as sent. Absent when the request carried none — its presence is what distinguishes a parameterised run from one at the declared defaults |
+| `attachContext` | the [notice data](#notice-data-in-a-backtest) the strategy was given in `onAttach`, as sent. Absent when the request carried none |
+| `runInfo` | what produced the result: the versions, the emulator, the funding and fees, the instant of the first data point and a fingerprint of the configuration, see [Run info](#run-info) |
 | `notices` | diagnostics the engine raised, each `{level, code, message, provenance: execute}`. **Absent means nothing was raised** — the one surface where silence is a real answer. Raised on failed/aborted runs too, and those are the most worth reading: a run with no trades often says why here |
 | `noticesTruncated` | how many notices were dropped past the cap of 50; absent when none were |
 | `signalCount`, `signalsId`, `signalsUrl`, `signalsUpload`, `signalsUploadedAt`, `signalsUploadReason` | only when the request set `storeSignals: true`. `signalsUpload` is `Done` \| `Failed` \| `Skipped`; `signalsUrl` is a Parquet file with **every** emitted signal (indicator values, markers) — the full detail behind the summary `equityCurve` |
@@ -402,6 +442,45 @@ curl https://api.qtsurfer.net/v1/backtest/binance/ticker/execute/$EXECUTE_JOB_ID
 ```
 
 Errors: `400` invalid request · `404` execution job not found.
+
+### Run info
+
+`runInfo` says what produced the result, so two results can be told apart, or told to be the same, without keeping the
+request next to them. A field that does not apply is left out; none is ever `null`.
+
+| Field | Notes |
+|---|---|
+| `engineVersions` | the versions of the engine that ran the strategy, always a list with each version once. One entry for a backtest |
+| `apiVersion` | the version of the API that accepted the request |
+| `contractVersion` | the version of this contract that the API implemented when it accepted the request |
+| `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the run traded on. Always there: `{"kind": "classic"}` when the request named none, which is the default execution. The top-level `emulator` is the same object and is absent when the request named none |
+| `economy` | the funding and fees the run used, every default filled in: `funding`, `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
+| `firstDataAt` | the instant of the first data point the strategy was given, epoch milliseconds like `attachedAt`. With a [late attach](#attaching-late-as-live-does) it is the first point at or after the cut. Absent while the run has read no data |
+| `configHash` | a fingerprint of the configuration: `sha256:` and 64 lower case hexadecimal digits |
+
+```json
+"runInfo": {
+  "engineVersions": ["x.y.z"],
+  "apiVersion": "x.y.z",
+  "contractVersion": "x.y.z",
+  "emulator": {"kind": "classic"},
+  "economy": {"funding": 100.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "percentAmountToLock": 100.0},
+  "firstDataAt": 1765967042000,
+  "configHash": "sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24"
+}
+```
+
+- **`configHash` says whether two results were asked the same question.** It is made of the strategy, the data and its
+  range, the emulator, the funding, fees and sizing, the strategy `params`, the [`attachContext`](#notice-data-in-a-backtest)
+  and the late attach. It is made of the values the run used and not of the text of the request: leaving out a setting that
+  has a default and sending that default give the same value, and so do two requests that differ in the order of the keys.
+  The versions of the engine, the API and the contract are not among its inputs, so an upgrade does not change it by
+  itself: a different value after an upgrade means that a value the run used changed, such as a default the platform fills
+  in. `engineVersions` says which engine answered. It does not depend on who asked. It is not a signature, and says nothing
+  about the result itself.
+- **On a failed or aborted run** the block is there with what the run knew by then: `firstDataAt` only if it had read data.
+- **A result that predates the block does not have it.** The same block is in the result of a
+  [sweep](backtest_sweep.md#run-info) and of a group of sweeps.
 
 ## Cancelling
 

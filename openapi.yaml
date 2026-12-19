@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.100
+  version: 0.128.101
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1499,6 +1499,11 @@ paths:
         Supplying `offsets` runs the same grid at several late attaches in one sweep, and ranks each
         parameter vector by how it did at its worst offset. It costs the grid times the number of
         offsets, and cannot be combined with `offset` or with `walkForward`.
+
+        Supplying `attachContext` gives the strategy of every run the same text in `onAttach`, as
+        it reads a notice's `data` in a live run. It is one map for the whole sweep: every offset
+        and every walk-forward fold reads the same one. A sweep without it is the sweep it always
+        was, with the same `sweepId`. See `AttachContext`.
       parameters:
         - name: exchangeId
           in: path
@@ -1539,7 +1544,8 @@ paths:
             fewer than 2 or more than 16 distinct values, durations mixed with date-times, a value
             outside the data the prepare covers, or the list sent together with `offset` or
             `walkForward`. A sweep of more runs than the server allows, counted as the grid times its
-            offsets, is `400` as well.
+            offsets, is `400` as well. So is an `attachContext` outside its limits (see
+            `AttachContext`); the message says what is wrong with it.
           content:
             application/json:
               schema:
@@ -2008,7 +2014,7 @@ paths:
         `offset` and `attachDelay` apply to every dataset, each as for a sweep over that dataset
         alone. An attach that falls outside the data of any dataset is `400` and names it. `offsets`
         (several attaches in one sweep) and `walkForward` cannot be combined with a group yet and
-        are `400`.
+        are `400`. A group does not take `attachContext` yet either: it is `400` as well.
 
         The group counts as one of your running executions, however many datasets it holds.
 
@@ -2082,7 +2088,7 @@ paths:
               it does not exist or is not yours, it is deleted, it has no ready current version, it
               holds the wrong kind of data for `type` (a `kline` group over a dataset that is not
               `klines`), or its span is longer than your plan's `maxRangeDays`.
-            * `offsets` or `walkForward`, which a group does not take yet.
+            * `offsets`, `walkForward` or `attachContext`, which a group does not take yet.
             * An invalid sweep specification, an invalid `offset` or `attachDelay`, an `offset` that
               falls outside the data of a dataset (the message names it), or a `type` that cannot be
               swept (`funding`).
@@ -2144,15 +2150,18 @@ paths:
           of a run does not say it was there.
         * `wins` is the number of entries whose `pnlPct` is above zero. An entry at exactly zero is
           neither a win nor a loss.
-        * `winRate` is `wins / entries`, `null` when there is no entry. It is the share of datasets
-          where the vector gained, not the `winRate` of a run, which is the share of its trades that
-          won.
+        * `winRate` is `wins / entries`. It is absent when the vector has no entries (`entries: 0`).
+          It is the share of datasets where the vector gained, not the `winRate` of a run, which is
+          the share of its trades that won.
         * `profitRatio` is the sum of the `pnlPct` of the entries above zero over the absolute value
-          of the sum of the `pnlPct` of the entries below zero. It is `null` when no entry lost, and
-          then it ranks as the best. It is `null` too when there is no entry at all, and such a
-          vector ranks below every vector that has one.
+          of the sum of the `pnlPct` of the entries below zero. It is absent when no entry lost,
+          because there is nothing to divide by, and then the vector ranks as the best. It is
+          absent too when the vector has no entries (`entries: 0`), and such a vector ranks below
+          every vector that has one. `entries` tells the two apart.
         * `totalPnlPct` is the sum of `pnlPct` over the entries.
         * `aborted` is `true` when any dataset's run of the vector aborted.
+
+        No field of an entry is ever `null`: one that has no value is left out.
 
         Every sum is of `pnlPct`, never of `pnl`: a collection mixes instruments, `pnl` is in the
         currency of each, and only a percentage of the funds adds up across them. `pnl` is in
@@ -2162,7 +2171,7 @@ paths:
         position in it. In every order a vector with at least one entry comes before one with none,
         and a vector aborted on any dataset comes after all the others, whatever its figures;
         within each of those groups the keys of the order apply, and `gridIx` ascending settles a
-        tie on all of them. `profitRatio` is `null` when no entry lost, which counts as the highest
+        tie on all of them. A `profitRatio` that is absent because no entry lost counts as the highest
         value. `winRate` (the default): `winRate`, then `profitRatio`, then `totalPnlPct`, each
         descending. `profitRatio`: `profitRatio`, then `winRate`, then `totalPnlPct`. `total`:
         `totalPnlPct`, then `winRate`, then `profitRatio`. `sweep.objective` does not enter: it
@@ -2314,7 +2323,12 @@ paths:
         `baseConfig`, `params`) returns the same `jobId` (idempotent) while the platform computes it
         with the same engine; after an engine upgrade it is a new job, computed again. Two
         different `params` vectors over one prepare are two different jobs, and `9` and `9.0` are
-        the same one.
+        the same one. Two different `attachContext` maps over one prepare are two different jobs, and
+        the same entries in another order are the same one; a request without `attachContext` has the
+        `jobId` it always had.
+
+        Optionally takes `attachContext`: the text the strategy reads in `onAttach`, as it reads a
+        notice's `data` in a live run. See `AttachContext`.
 
         The re-run is an independent execution rather than a replay of the sweep trial — the two
         paths do not share a simulator — but they are pinned to agree: one vector run both ways
@@ -2416,6 +2430,8 @@ paths:
                   $ref: '#/components/schemas/LateAttachOffset'
                 attachDelay:
                   $ref: '#/components/schemas/LateAttachDuration'
+                attachContext:
+                  $ref: '#/components/schemas/AttachContext'
             example:
               prepareJobId: "13RBLGQlPnfDjO6wyKSX8i"
               strategyId: "6bsh31ikwkuivhtgcoa6s4"
@@ -2454,7 +2470,8 @@ paths:
         '400':
           description: |
             Invalid request or parameters. Also returned for a `type` that cannot be executed yet
-            (`funding`); the message names the sources that can.
+            (`funding`); the message names the sources that can. An `attachContext` outside its
+            limits (see `AttachContext`) is `400` too, and the message says what is wrong with it.
           content:
             application/json:
               schema:
@@ -4154,6 +4171,9 @@ paths:
         add left out, `partial: true` when a value is missing. `groupBy=instrument` covers every run
         the filters select, however many.
 
+        With `groupBy=run` each group is one run and has its `runInfo`, the same as in
+        `GET /live/{runId}/paper`. A group of several runs (`strategy`) or an instrument has none.
+
         Filters: `runId`, `strategyId`, `state`, `sinceMs` (runs started at or after it) and
         `currency`. Only runs with a paper account (in `currency`, when it is given) are counted and
         listed, so `limit` counts the groups or items answered, no page is empty, and `_links.next`
@@ -4231,6 +4251,12 @@ paths:
                     name: EMA cross
                     state: RUNNING
                     accountMode: currency
+                    runInfo:
+                      engineVersions: [x.y.z]
+                      apiVersion: x.y.z
+                      contractVersion: x.y.z
+                      firstDataAt: 1758326400000
+                      configHash: sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24
                     totals:
                       - currency: USDT
                         accounts: 1
@@ -5612,6 +5638,15 @@ paths:
         KPIs. It is exact for what was realised, and it is not how the instrument would have done
         on its own: its entries depended on what the others had locked from the same account.
 
+        `runInfo` says what produced the run: the versions of the engine that have run it
+        (`engineVersions`), the instant of the first data point its strategy was given
+        (`firstDataAt`), the versions of the API and of this contract (`apiVersion`,
+        `contractVersion`) and a fingerprint of its configuration (`configHash`). Each account says
+        what it trades on in `effective`: its `emulator` and its `economy` (funding, fees, fee leg
+        and percent to lock), with every default filled in. `engineVersions` and `firstDataAt` are
+        left out for a run that was started before they were recorded, until it is started again,
+        and `effective` can be missing from its accounts until then.
+
         Polling it costs nothing when nothing changed: the answer carries an `ETag`, and sent back in
         `If-None-Match` it gets `304` with no body. A stopped run's paper keeps being answered for as
         long as the run exists.
@@ -5640,6 +5675,12 @@ paths:
               example:
                 runId: 6TzAPiPpsOWwBLdLBZCxwH
                 stage: SANDBOX
+                runInfo:
+                  engineVersions: [x.y.z]
+                  apiVersion: x.y.z
+                  contractVersion: x.y.z
+                  firstDataAt: 1758326400000
+                  configHash: sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24
                 accounts:
                   - currency: USDT
                     initialFunding: 1000
@@ -5651,6 +5692,15 @@ paths:
                     totalPnl: -3.6
                     trades: 14
                     gaps: 0
+                    effective:
+                      emulator:
+                        kind: classic
+                      economy:
+                        funding: 1000
+                        buyFee: 0.001
+                        sellFee: 0.001
+                        feeLeg: RECEIVED
+                        percentAmountToLock: 20
                     openPositions:
                       - instrument: BTC/USDT
                         base: 0.0023
@@ -5973,6 +6023,8 @@ paths:
         `windows` gives each total its PnL over each window (`pnl`): what was realised in it, and the
         total PnL now minus at its start.
 
+        `runInfo` is the run's, the same as in `GET /live/{runId}/paper`.
+
         The answer carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing
         changed. Readable as `GET /live/{runId}/paper` is.
       parameters:
@@ -6006,6 +6058,12 @@ paths:
               example:
                 runId: 6TzAPiPpsOWwBLdLBZCxwH
                 stage: SANDBOX
+                runInfo:
+                  engineVersions: [x.y.z]
+                  apiVersion: x.y.z
+                  contractVersion: x.y.z
+                  firstDataAt: 1758326400000
+                  configHash: sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24
                 accountMode: currency
                 totals:
                   - currency: USDT
@@ -8642,8 +8700,8 @@ components:
       additionalProperties: false
       description: |
         How the orders of a backtest are filled. Omit it to keep the default execution: a fill at
-        the signal price with the fee rates of `baseConfig`. Accepted by `executeSweep` (walk-forward
-        included) and by the `paper` block of a live run; `execute` refuses it with `400`.
+        the signal price with the fee rates of `baseConfig`. Accepted by `execute`, by `executeSweep`
+        (walk-forward included) and by the `paper` block of a live run.
 
         - `classic`: the default execution with a choice of fee model and slippage.
         - `amm`: orders are priced against a DEX pool, so their size moves the price they get. The
@@ -8669,6 +8727,221 @@ components:
           example:
             pool: pumpCurve
             maxSlippagePct: 3
+    RunInfo:
+      type: object
+      description: |
+        What produced a result: the versions that computed it, the execution it traded on, the
+        funding and fees it used and a fingerprint of its configuration. It is the same block in
+        the result of `execute`, in every view of the result of `executeSweep` and in the result
+        of `executeSweepGroup`.
+
+        A field that does not apply is left out; none is ever `null`. A result computed before the
+        block existed does not carry it at all, and neither does the result of a run that failed
+        before it had read its configuration.
+
+        The block describes the result it is in, so it does not change when the run is read again.
+        Only the `engineVersions` and `emulator` of a sweep or of a sweep group can differ between
+        two reads, while it runs.
+      required:
+        - engineVersions
+        - apiVersion
+        - contractVersion
+        - emulator
+        - economy
+        - configHash
+      properties:
+        engineVersions:
+          type: array
+          description: |
+            The versions of the engine that computed the result, each one once, in ascending order
+            of version: a pre-release comes before its release, and each part is compared as a
+            number, so a version ending in 9 comes before one ending in 10.
+            It has more than one entry when the runs of a sweep, or the sweeps of a group, were
+            computed by more than one version. It is an empty list for a sweep that has not
+            produced a run yet. A version the engine cannot tell is `unknown`, and comes last.
+
+            It is the version of the engine that did the computing, which is not necessarily the
+            one the API was released with.
+          items:
+            type: string
+          example: [x.y.z]
+        apiVersion:
+          type: string
+          description: The version of the API that accepted the request.
+          example: x.y.z
+        contractVersion:
+          type: string
+          description: >-
+            The version of this contract, the `version` of the API description, that the API
+            implemented when it accepted the request.
+          example: x.y.z
+        emulator:
+          allOf:
+            - $ref: '#/components/schemas/ExecutionEmulator'
+          description: |
+            The execution the run traded on. Always present: `{"kind": "classic"}` for a run whose
+            request named no emulator, which is the default execution, and otherwise the emulator
+            with every default filled in, as the top-level `emulator` of the result gives it.
+
+            Until the first run of a sweep has finished, it can be the emulator as the request
+            named it; from then on it is the one the engine resolved, `auto` replaced by the kind
+            it picked.
+        economy:
+          $ref: '#/components/schemas/RunInfoEconomy'
+        firstDataAt:
+          type: integer
+          format: int64
+          description: |
+            The instant of the first data point the strategy was given, epoch milliseconds, in the
+            same unit as `attachedAt`. With a late attach it is the first point at or after the
+            cut, so it is not before `attachedAt`. Present on the result of an `execute` once the
+            run has read data; a sweep and a sweep group do not carry it.
+        configHash:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: |
+            A fingerprint of the configuration the result was made with: `sha256:` followed by 64
+            lower case hexadecimal digits. Two results with the same value were asked the same
+            question.
+
+            It is made of the strategy, the data and its range, the execution emulator, the
+            funding, fees and sizing, the strategy parameters of an `execute` or the plan, the
+            seed and the minimum number of trades of a sweep, the `attachContext`, the offset or
+            `offsets`, and the walk-forward settings. For a sweep group the datasets it froze (the
+            dataset, its version and its range) stand in for the one set of data.
+
+            It is made of the values the run used, not of the text of the request: leaving out a
+            setting that has a default and sending that default give the same value, and so do
+            sending the same object with its keys in another order and writing `100` or `100.0`.
+            The versions of the engine, the API and this contract are not among its inputs, so an
+            upgrade does not change it by itself: a different value after an upgrade means that a
+            value the run used changed, such as a default the platform fills in. `engineVersions`
+            says which engine answered. It does not depend on who asked. It is not a secret and
+            not a signature: it says nothing about the result itself.
+          example: sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24
+    RunInfoEconomy:
+      type: object
+      description: |
+        The funding, fees and sizing the run used, with every default filled in. The fees are the
+        ones the execution charged, which are the emulator's when it brings its own:
+
+        - with the `classic` emulator (which `auto` with `venue: cex` stands for) and its default
+          `feeModel`, `fixed`, `buyFee` and `sellFee` are its own `buyFeeRate` and `sellFeeRate`
+          when its `params` give them, and otherwise the rate the run has for that side
+          (`buyFeeRate`, `sellFeeRate` or `feeRate`);
+        - with the `classic` emulator and a `feeModel` that has no rate per side (`makerTaker`),
+          there are no `buyFee` or `sellFee`: its `makerRate` and `takerRate` are in the `params`
+          of the `emulator` of the same block. `feeLeg` is the run's own;
+        - an emulator that prices a pool (`amm`, or `auto` with `venue: dex`) charges its own
+          fees, in the quote asset, so there are no `buyFee` or `sellFee` and `feeLeg` is `QUOTE`;
+        - in a sweep, a field that a parameter of the sweep sets for each run (a plan that varies
+          `lockPcnt`, `amnt`, `backtestFunding`, `backtestFeeRate`, `backtestBuyFeeRate`,
+          `backtestSellFeeRate` or `backtestFeeLeg`) is left out, as the runs differ in it.
+      properties:
+        funding:
+          type: number
+          format: double
+          description: The funds the run started with.
+        buyFee:
+          type: number
+          format: double
+          description: >-
+            The fee rate of a buy, a decimal fraction (`0.001` is 0.1%): the one charged, which is
+            the `buyFeeRate` of the `classic` emulator when its `params` give one. Absent when the
+            emulator's `params` hold the fees.
+        sellFee:
+          type: number
+          format: double
+          description: >-
+            The fee rate of a sell, a decimal fraction: the one charged, which is the
+            `sellFeeRate` of the `classic` emulator when its `params` give one. Absent when the
+            emulator's `params` hold the fees.
+        feeLeg:
+          type: string
+          enum: [RECEIVED, QUOTE, BASE]
+          description: The asset the fees are charged in.
+        percentAmountToLock:
+          type: number
+          format: double
+          description: >-
+            The share of the account each entry locks, in percent. `100` for a run that locks
+            everything that is free, which is what a run does when its request sets none.
+    PaperRunInfo:
+      type: object
+      description: |
+        What produced a paper run: the versions that have run it and a fingerprint of its
+        configuration. It is the `runInfo` of a backtest result without `emulator` and `economy`:
+        a paper run has them per account, in `effective` of each account of
+        `GET /live/{runId}/paper`.
+
+        A field that does not apply is left out; none is ever `null`. Only a run has one: a total
+        over the runs of a strategy, or over an instrument, has no `runInfo`.
+      required:
+        - apiVersion
+        - contractVersion
+        - configHash
+      properties:
+        engineVersions:
+          type: array
+          description: |
+            The versions of the engine that have run the run, each one once, in ascending order of
+            version: a pre-release comes before its release, and each part is compared as a
+            number, so a version ending in 9 comes before one ending in 10. It has more than one
+            entry when the run was started again by another version. A version the engine cannot
+            tell is `unknown`, and comes last.
+
+            Left out, and never an empty list, for a run that was started before the versions were
+            recorded: it has them from the next time it is started.
+          items:
+            type: string
+          example: [x.y.z]
+        apiVersion:
+          type: string
+          description: The version of the API that answered.
+          example: x.y.z
+        contractVersion:
+          type: string
+          description: >-
+            The version of this contract, the `version` of the API description, that the API
+            implements.
+          example: x.y.z
+        firstDataAt:
+          type: integer
+          format: int64
+          description: |
+            The market time of the first data point the strategy received, epoch milliseconds, in
+            the same unit as the `firstDataAt` of a backtest. The warm-up replay counts: the data
+            a run is replayed from before it starts (`warmFrom`) is data the strategy received, so
+            `firstDataAt` can precede the run's start. When the run has been
+            started more than once, it is the earliest of those that have read data.
+
+            Left out until the run has read data, and for a run that was started before it was
+            recorded: it has it from the next time it is started, and then it is the first data
+            point of that start, not of the run's first one.
+        configHash:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: |
+            A fingerprint of the configuration the run was started with: `sha256:` followed by 64
+            lower case hexadecimal digits. Two runs with the same value have the same strategy and
+            were started with the same `paper` block, without its `output`.
+
+            It is made of the strategy and the `paper` block as it was stored when the run started.
+            It does not cover the instruments or sources the run reads: attaching or detaching
+            them never changes it, and it is the same for a run that waits and for one that reads
+            any instruments, for the whole life of the run. It is made of the values and not
+            of the text of the request: leaving out a setting that has a default and sending that
+            default give the same value (`initialFunding`, the fee rates, `feeLeg`, `accounts`
+            and `emulator`, where leaving it out is `auto`), and so do sending the same object
+            with its keys in another order and writing `100` or `100.0`. The exception is
+            `percentAmountToLock`: left out, the size of an entry depends on the strategy and on
+            the account mode, so it is not the same as sending any value.
+
+            The strategy `params` of the run, its name, its visibility, its stage and the `output`
+            of its `paper` block are not among its inputs, nor are the versions of the engine, the
+            API and this contract, so an upgrade does not change it by itself. It is not a secret
+            and not a signature: it says nothing about what the run did.
+          example: sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24
     ExecuteSweepRequest:
       type: object
       required: [strategyId, sweep]
@@ -8726,6 +8999,42 @@ components:
             - [6m, 10m, 14m]
         attachDelay:
           $ref: '#/components/schemas/LateAttachDuration'
+        attachContext:
+          allOf:
+            - $ref: '#/components/schemas/AttachContext'
+          description: |
+            The text the strategy of every run reads in `onAttach`, as it reads a notice's `data` in
+            a live run. One map for the whole sweep: with `offsets`, every offset reads the same
+            one, and with `walkForward`, so does every fold. Sent, it is part of what the sweep is,
+            so the same grid with another `attachContext` is another sweep; left out, the sweep and
+            its `sweepId` are what they always were.
+    AttachContext:
+      type: object
+      description: |
+        Text the strategy reads in `onAttach`, as it reads the `data` of a notice in a live run: a
+        flat map of text to text. In a backtest or a sweep the strategy gets it from the request,
+        through the same accessors as live: `getData`, `hasData`, `getDataCount` and `getDataKey`
+        of the `StrategyContext` it is given in Java, and `$context` in QTScript. Without it they
+        answer `""`, `false` and `0`, as they did before this field existed.
+
+        Up to 32 entries. Each key is lower case, starts with a letter and is made of letters,
+        digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters. Each value
+        is a string of 1 to 256 characters with no control characters, so a number is sent as text
+        (`"72"`), and what it means is for the strategy to parse. Anything else is `400`, and the
+        message says which limit it broke. They are the limits of a notice's `data`.
+
+        `{}` and `null` are the same as leaving the field out: no change to the job or sweep, and
+        nothing echoed. The other fields of the strategy's context (`getId`, `getExchange`,
+        `getSegment`, the instrument) are what a backtest gives it today; this field adds to them
+        and replaces none.
+      additionalProperties:
+        type: string
+        minLength: 1
+        maxLength: 256
+      maxProperties: 32
+      examples:
+        - risk.score: "72"
+          risk.model: v2
     LateAttachOffset:
       type: string
       description: |
@@ -8894,6 +9203,12 @@ components:
         attachDelay:
           type: string
           description: The `attachDelay` the sweep attaches at, present with `offset` or `offsets`.
+        attachContext:
+          allOf:
+            - $ref: '#/components/schemas/AttachContext'
+          description: >-
+            The `attachContext` the sweep runs with, as sent. Present only when the submit carried
+            a non-empty one.
     WalkForwardAccepted:
       type: object
       description: >-
@@ -9451,6 +9766,18 @@ components:
           description: >-
             The `attachDelay` the sweep attached at, present with `offset`; for a sweep submitted
             with `offsets`, with `offsets`.
+        attachContext:
+          allOf:
+            - $ref: '#/components/schemas/AttachContext'
+          description: >-
+            The `attachContext` the sweep ran with, as the submit carried it. Present only for a
+            sweep submitted with a non-empty one.
+        runInfo:
+          allOf:
+            - $ref: '#/components/schemas/RunInfo'
+          description: >-
+            What produced the sweep's results, in every view of the result. It is there from the
+            moment the sweep is accepted: its `engineVersions` fill in as the sweep's runs finish.
         attachedAt:
           type: integer
           format: int64
@@ -9661,9 +9988,9 @@ components:
         optionally with `excludeDatasetIds`, or `datasetIds`. Sending both `collectionId` and
         `datasetIds`, or neither, is `400`, and so is `excludeDatasetIds` without `collectionId`.
 
-        `offsets` and `walkForward` are not accepted by a group yet and are `400`. There is no
-        range: each dataset runs over the whole span of its current version, which your plan's
-        `maxRangeDays` must cover.
+        `offsets`, `walkForward` and `attachContext` are not accepted by a group yet and are
+        `400`. There is no range: each dataset runs over the whole span of its current version,
+        which your plan's `maxRangeDays` must cover.
       properties:
         strategyId:
           $ref: '#/components/schemas/strategyId'
@@ -9839,7 +10166,7 @@ components:
       description: >-
         What one vector did on one dataset. `pnl` is in the currency of that dataset's instrument
         and is not added across datasets; `pnlPct` is.
-      required: [datasetId, trades, pnlPct, pnl, aborted]
+      required: [datasetId, trades, entered, pnlPct, pnl, aborted]
       properties:
         datasetId:
           type: string
@@ -9848,6 +10175,14 @@ components:
           type: integer
           minimum: 0
           description: Closed trades of the run. A run with none is not an entry.
+        entered:
+          type: boolean
+          description: >-
+            Whether this dataset is an entry of the vector: the run did not abort and closed at
+            least one trade. It is the rule `entries` of the vector counts by, so the cells with
+            `entered: true` of a vector are its `entries`. With `entered: false` the `pnlPct` and
+            `pnl` of the cell are not a gain or a loss of the vector: it did not trade on that
+            dataset, or its run aborted.
         pnlPct:
           type: number
           format: double
@@ -9871,8 +10206,6 @@ components:
         - datasets
         - entries
         - wins
-        - winRate
-        - profitRatio
         - totalPnlPct
         - aborted
         - byDataset
@@ -9908,22 +10241,23 @@ components:
           minimum: 0
           description: The entries whose `pnlPct` is above zero.
         winRate:
-          type: ['number', 'null']
+          type: number
           format: double
           minimum: 0
           maximum: 1
           description: >-
-            `wins` over `entries`: the share of datasets where the vector gained. `null` when there
-            is no entry. It is not the `winRate` of a sweep row, which is the share of one run's
-            trades that won.
+            `wins` over `entries`: the share of datasets where the vector gained. Absent when the
+            vector has no entries (`entries: 0`); never `null`. It is not the `winRate` of a sweep
+            row, which is the share of one run's trades that won.
         profitRatio:
-          type: ['number', 'null']
+          type: number
           format: double
           minimum: 0
           description: >-
             The sum of the `pnlPct` of the entries above zero over the absolute value of the sum of
-            the `pnlPct` of the entries below zero. `null` when no entry lost, which ranks as the best
-            ratio, and when there is no entry at all, which ranks below every vector that has one.
+            the `pnlPct` of the entries below zero. Absent when no entry lost, which ranks as the
+            best ratio, and absent when the vector has no entries (`entries: 0`), which ranks below
+            every vector that has one; never `null`.
         totalPnlPct:
           type: number
           format: double
@@ -10014,6 +10348,13 @@ components:
           description: One entry per parameter vector, in the order `rank` says.
           items:
             $ref: '#/components/schemas/SweepGroupVector'
+        runInfo:
+          allOf:
+            - $ref: '#/components/schemas/RunInfo'
+          description: >-
+            What produced the group's results. `engineVersions` is every version that computed a
+            run of any dataset's sweep, each one once; `configHash` is the fingerprint of the
+            group's configuration over the datasets it froze.
         failed:
           type: array
           description: >-
@@ -10068,12 +10409,11 @@ components:
             entries: 2
             wins: 2
             winRate: 1
-            profitRatio: null
             totalPnlPct: 3.1
             aborted: false
             byDataset:
-              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 58, pnlPct: 1.9, pnl: 190.0, aborted: false}
-              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 41, pnlPct: 1.2, pnl: 120.0, aborted: false}
+              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 58, entered: true, pnlPct: 1.9, pnl: 190.0, aborted: false}
+              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 41, entered: true, pnlPct: 1.2, pnl: 120.0, aborted: false}
           - rank: 2
             gridIx: 12
             params: {rsiPeriod: 13, useTrendFilter: true}
@@ -10085,8 +10425,8 @@ components:
             totalPnlPct: 1.8
             aborted: false
             byDataset:
-              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 64, pnlPct: 3.0, pnl: 300.0, aborted: false}
-              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 37, pnlPct: -1.2, pnl: -120.0, aborted: false}
+              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 64, entered: true, pnlPct: 3.0, pnl: 300.0, aborted: false}
+              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 37, entered: true, pnlPct: -1.2, pnl: -120.0, aborted: false}
     AcceptedJob:
       type: object
       description: |
@@ -10321,6 +10661,19 @@ components:
           description: >-
             The instant the late attach resolved to, epoch milliseconds: the first data point the
             strategy saw is the first at or after it. Present with `offset`.
+        attachContext:
+          allOf:
+            - $ref: '#/components/schemas/AttachContext'
+          description: >-
+            The `attachContext` the strategy was given in `onAttach`, as sent. Absent when the
+            request carried none, or an empty one.
+        runInfo:
+          allOf:
+            - $ref: '#/components/schemas/RunInfo'
+          description: >-
+            What produced this result: the versions, the execution emulator, the funding and fees,
+            the instant of the first data point and a fingerprint of the configuration. Present
+            on a failed or aborted run too, with what the run knew by then.
         params:
           type: object
           additionalProperties:
@@ -12486,13 +12839,15 @@ components:
           $ref: '#/components/schemas/PublicLiveListLinks'
     LivePaper:
       type: object
-      required: [runId, stage, accounts]
+      required: [runId, stage, runInfo, accounts]
       properties:
         runId:
           type: string
         stage:
           type: string
           enum: [SANDBOX, LIVE]
+        runInfo:
+          $ref: '#/components/schemas/PaperRunInfo'
         accounts:
           type: array
           items:
@@ -12559,6 +12914,8 @@ components:
             $ref: '#/components/schemas/LivePaperPosition'
         kpi:
           $ref: '#/components/schemas/LivePaperKpi'
+        effective:
+          $ref: '#/components/schemas/LivePaperEffective'
         instruments:
           type: array
           description: >-
@@ -12570,6 +12927,36 @@ components:
             `realisedPnl` add up to the account's.
           items:
             $ref: '#/components/schemas/LivePaperInstrument'
+    LivePaperEffective:
+      type: object
+      description: |
+        What the account trades on, as the run resolved it when it opened the account, with every
+        default filled in: the `emulator` and the `economy` of a backtest's `runInfo`, in the same
+        form. The `paper` block you started the run with says what you asked for; this says what
+        the account does. For a run that named no emulator, or left it to the sources of the run
+        (`auto`), it is the kind picked for this account when it opened: `{"kind": "classic"}`,
+        the default execution, on an exchange, and the pool's on a pool.
+
+        A field that does not apply is left out; none is ever `null`. The whole object is left out
+        for an account that has not recorded it: a run that was started before it was recorded can
+        lack it until it is started again.
+      properties:
+        emulator:
+          $ref: '#/components/schemas/ExecutionEmulator'
+        economy:
+          allOf:
+            - $ref: '#/components/schemas/RunInfoEconomy'
+          description: >-
+            The funding, fees and sizing of this account, as it applies them. `funding` is the
+            account's own `initialFunding`. `percentAmountToLock` is the share of the account each
+            entry locks when the strategy does not size it itself: the one of the `paper` block, and
+            without one the default of the account mode, 10 on a shared account and `100`, all that
+            is free, on an account per instrument. `buyFee` and `sellFee` are the fees the account
+            is charged: with the `classic` emulator and its default `feeModel`, `fixed`, its own
+            `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the
+            run has for that side; with a `feeModel` that has no rate per side (`makerTaker`) there
+            are none, and the `params` of the `emulator` hold them. An emulator that prices a pool
+            brings its own fees: it has no `buyFee` or `sellFee`, and its `feeLeg` is `QUOTE`.
     LivePaperInstrument:
       type: object
       required: [instrument, trades, wins, losses, realisedPnl]
@@ -12955,13 +13342,15 @@ components:
           $ref: '#/components/schemas/LivePaperWindows'
     LivePaperSummary:
       type: object
-      required: [runId, stage, accountMode, totals]
+      required: [runId, stage, runInfo, accountMode, totals]
       properties:
         runId:
           type: string
         stage:
           type: string
           enum: [SANDBOX, LIVE]
+        runInfo:
+          $ref: '#/components/schemas/PaperRunInfo'
         accountMode:
           type: string
           enum: [currency, instrument]
@@ -13099,6 +13488,12 @@ components:
               accountMode:
                 type: string
                 enum: [currency, instrument]
+              runInfo:
+                allOf:
+                  - $ref: '#/components/schemas/PaperRunInfo'
+                description: >-
+                  With `groupBy=run`, what produced the run. A group of several runs
+                  (`groupBy=strategy`) has none.
               runs:
                 type: integer
                 description: With `groupBy=strategy`, the paper runs added.
@@ -13184,7 +13579,7 @@ components:
       required: [runId, accountMode, currency, initialFunding, equity, realisedPnl, trades, gaps]
       description: >-
         One paper account of one of your runs, as `GET /live/{runId}/paper` describes it, without
-        its open positions and its breakdown per instrument.
+        its open positions, its breakdown per instrument and its `effective`.
       properties:
         runId:
           type: string
