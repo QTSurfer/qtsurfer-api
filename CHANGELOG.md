@@ -7,6 +7,85 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.102] — 2026-12-20
+
+No field of the contract changes its shape in this version. The keys of a notice's `data` and of `attachContext` take
+letters of either case; several sentences said something the API does not do, or left out what it does, and now say what
+it does.
+
+### Changed
+
+- A key of a notice's `data` and of a backtest's or a sweep's `attachContext` may hold letters of either case
+  (`delaySec`), as before starting with a letter, in parts of letters, digits and `_` separated by `.`, up to 64
+  characters. The case is kept as sent, and the strategy finds a key by its exact text. The same rules hold on both
+  paths, so a key that a live notice carries is one a backtest can replay. Two keys of one map that differ only in case
+  (`delaySec` and `delaysec`) are `400`, naming both. `getDataKey` returns the keys in ascending order of their
+  characters, upper case before lower case.
+
+### Added
+
+- The guide of live runs has the table of the body of `POST /strategy/{strategyId}/live`, each field with its type,
+  default and effect, the body of `PATCH /live/{runId}`, and the routes it lacked: the paper totals, accounts and curves
+  of all your runs, the totals, instruments and PnL of one paper run, the recording of an attachment's signals and
+  the rotation and revocation of a stream URL.
+- The scopes of the authentication guide cover those routes, and the listings: `live:read` for the reads, `live:write`
+  to delete a recording, `live:execute` to attach or detach a source, and `exchanges:read` for `GET /listings/{exchangeId}`.
+- The table of request size limits lists every route that reads a body: the signal channels, their notices, offers,
+  codes and subscriptions, the webhook, the commands, the attachments and the collections were missing. A route that
+  takes no body has no cap.
+- The table of `POST /datasets/imports` has `collectionId` and `meta`.
+- `eventTsMs` is the market time of a hint and the clock of the closed trades (`openedAtMs` and `closedAtMs`);
+  `emittedAtMs` is when it was published and is later when a run catches up, so hints are matched with trades on
+  `eventTsMs`. A `BUY` or `SELL` hint is not a fill.
+- `runInfo.economy.funding`, `initialFunding` and the sweep's `baseConfig` say that funding is in the quote currency of
+  the instrument.
+- `backtestEnabled` and `backtestFakeExecution` are settings of the backtest job: they are not in `declaredProperties`
+  and `execute` refuses them in `params`. The name of a QTScript strategy is a quoted text or one identifier.
+
+### Fixed
+
+- `POST /datasets/imports` accepts a body large enough for the documented `meta`. The guide already allowed up to 16
+  keys and 4096 bytes of `meta`, which a smaller body could not hold; the table of request size limits now lists the
+  size of this route with the others.
+- The result examples add up. With the default funding of 100, `pnlTotalPercent` of the `execute` example is `42.75`
+  for a `pnlTotal` of `42.75` (its equity curve now ends on `142.75`), the sweep rows have `pnl` equal to `pnlPct`
+  (`8.12`, `5.45`, `3.01`) and the `pnl` of each cell of the sweep-group example is its `pnlPct`. A percentage is
+  `pnl` over the funding, and `pnl` is in the quote currency of the instrument.
+- The cost of a walk-forward sweep is `folds × (grid size + 1)`, as `walkForward.totalRuns` already said: 4 folds over
+  a 500-point grid are 2004 runs, not `folds × totalRuns`. What a request is refused for is `folds × grid size` over
+  the platform's ceiling on the runs of one sweep.
+- `equityCurve.mode: auto`, the default of every sweep, retains no curve, exactly as `none` does: no row has an
+  `equityCurve` and `GET .../runs/{runIx}/equityCurve` answers `404` for every trial. The text said that `auto` kept
+  curves within size limits. To have curves, ask for `topN` or `topPct`. The description of the curve route also no
+  longer says that only the winners of the ranking have one.
+- With an `amm` emulator, or `auto` on a DEX, `feeRate` at its default and `feeLeg` as `RECEIVED` or `QUOTE` are
+  accepted and have no effect; any `buyFeeRate` or `sellFeeRate`, any other `feeRate` and `feeLeg: BASE` are `400`. The
+  guides of `execute`, of the sweep and of paper trading, and the `ExecutionEmulator` schema, now say the same.
+- The `paper` block of a live run no longer claims "the same defaults and limits" as a backtest's `baseConfig`: the
+  fields mean the same, and what differs is said on each field. `initialFunding` has an upper bound only in paper,
+  `percentAmountToLock` defaults to `10` on a shared account and to all the free balance with `accounts: instrument`,
+  an omitted `emulator` is chosen from the run's sources, and `landing` of `amm` defaults to `worstOfNext`.
+- The `stage` of a run is `SANDBOX` or `LIVE`, in upper case, and the `stage` of a signal is `sandbox` or `live`, in
+  lower case: the same two stages, said where each is described.
+- A plan that may not broadcast gets `402` when it asks for a stream URL, at start or when rotating it, not `429`.
+- The idempotency of an execution is `(prepareJobId, strategyId, storeSignals, equityCurve, baseConfig, params, offset,
+  attachDelay, attachContext)`; the equity-curve guide had a shorter tuple.
+- The status of the three kinds of job is read with one expression that cannot read a sweep's own `status` by
+  mistake, and the `202` with an empty body is dealt with first.
+- A native import (a per-trade import) with no `dex.id` or `dex.version` is `400`, also when a `cadence` was sent for a
+  network that has no candle source and was ignored.
+- `version` of an upload or an import that `failed` holds only `datasetId` and `id`, and the answer can come without
+  it: read `error`. It was said to be there like on `ready`.
+- A position lost when a run is promoted from the sandbox to `live` is a gap, as one lost at a restart is, and the
+  guides say so. With `output: separate` and a shared account a gap names no instrument; only `output: mix` does.
+- The authentication guide names every route that takes no bearer token (`GET /signals/channels/public` and
+  `POST /signals/hook/{hookKey}` besides the two it named), says that the `403 error code: 1010` of the REST routes is
+  another refusal than the one a live WebSocket connection can meet, and defines `$TOKEN`; the market-data examples
+  use `$TOKEN` too.
+- The guides of the strategies: the `Watcher` example imports what it uses and implements `getInterval()`, the example
+  that creates an information signal is the `onChange` of a listener, and the message of an unknown pro indicator is
+  shown cut and says that the names are case-sensitive (`zScore`, not `zscore`).
+
 ## [0.128.101] — 2026-12-19
 
 ### Added

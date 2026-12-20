@@ -124,9 +124,10 @@ curl -X POST https://api.qtsurfer.net/v1/backtest/binance/ticker/execute \
 ```
 
 Omitting `equityCurve` means `ARRAY`, no requested resampling, and no differential encoding. The
-transform participates in execution idempotency:
-`(prepareJobId, strategyId, storeSignals, equityCurve) → jobId`. Changing only the transform creates
-a different execution rather than reshaping an existing result.
+transform participates in execution idempotency, together with the rest of the request:
+`(prepareJobId, strategyId, storeSignals, equityCurve, baseConfig, params, offset, attachDelay, attachContext) → jobId`.
+Changing only the transform creates a different execution rather than
+reshaping an existing result.
 
 The curve is present with yield metrics after the strategy emits at least one trade. For indicator
 values and buy/sell markers behind the aggregate curve, request stored signals and read the Parquet
@@ -139,7 +140,7 @@ adds retention controls to the shared transform options:
 
 | Field | Type and default | Effect |
 |---|---|---|
-| `mode` | `auto` \| `topN` \| `topPct` \| `none`; `auto` | Chooses which completed trials retain curves. `auto` delegates retention to server size limits; use `topN` or `topPct` when deterministic retention is required. |
+| `mode` | `auto` \| `topN` \| `topPct` \| `none`; `auto` | Chooses which completed trials retain curves. `topN` and `topPct` retain them. `auto`, the default, retains none, exactly as `none` does: a sweep submitted without `equityCurve`, or with `mode: auto`, has no curve on any row, and the curve route answers `404` for every trial. To have curves, ask for `topN` or `topPct`. |
 | `n` | integer ≥ 1 | Number of ranked trials retained by `topN`. |
 | `maxPct` | number > 0 and ≤ 100 | Percentage of ranked trials retained by `topPct`, rounded up with a minimum of one. |
 | `resample`, `differential`, `outMode` | shared options | Defaults used when a later curve `GET` omits its corresponding query parameter. They do not affect retention. |
@@ -165,9 +166,10 @@ Retention (`mode`, `n`, `maxPct`) contributes to sweep identity. Transform defau
 otherwise identical submissions that differ only in `resample`, `differential`, or `outMode`
 deduplicate to the same `sweepId`.
 
-With `topN` or `topPct`, every completed run that produced trades retains a curve. `equityCurve` is
-absent, not `null`, only when a run aborted, it produced no trades, or the sweep requested no
-retention (`mode: auto` or `none`). Selection changes delivery rather than whether a curve exists:
+With `topN` or `topPct`, every completed run that produced trades retains a curve. A sweep with `mode: auto`
+(what it gets when `equityCurve` is left out) or `none` retains none. `equityCurve` is absent, not `null`, when a
+run aborted, it produced no trades, or the sweep retained no curves (`mode: auto` or `none`). Selection changes
+delivery rather than whether a curve exists:
 the ranked view carries a pointer, while the materialisation view (`?order=natural`) can carry the
 same pointer together with inline points.
 
@@ -212,7 +214,7 @@ The server may still force a smaller representation above its size thresholds. P
 according to `meta`, not according to the submitted defaults or query string.
 
 The endpoint returns `404` when the sweep or `runIx` is unknown, or when that trial has no retained
-curve. Those cases are intentionally indistinguishable to the caller.
+curve, as every trial of a sweep with `mode: auto` or `none`. Those cases are intentionally indistinguishable to the caller.
 
 Without a retained sweep curve, reproduce the chosen trial with [`params` on a plain
 `execute`](backtest_execute.md#executing-a-backtest) — pass the row's winning parameter values and
@@ -236,7 +238,7 @@ guard. What differs is that the curve is live and what rides beside it:
   while positions are open, the value marked to market.
 - **`currency` and `gaps` come beside the curve.** `currency` is the account (accounts are never
   summed; it may be left out only when the run has a single account). `gaps` lists, as epoch
-  milliseconds, the moments open positions were lost because the run was restarted with them open. A
+  milliseconds, the moments open positions were lost because the run was restarted or promoted with them open. A
   gap is not a point of the curve and `meta` does not count it.
 - **An instrument's own curve.** `?instrument=BTC/USDT` answers that instrument's cumulative realised
   PnL from 0, a point at each of its closed trades, in this same shape and with the same options.

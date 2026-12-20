@@ -11,18 +11,52 @@ change its parameters without restarting it.
 | `GET` | `/live` | List your own runs |
 | `GET` | `/live/{runId}` | Read one of your runs by its id |
 | `GET` | `/live/public` | Browse runs other users made public |
-| `PATCH` | `/live/{runId}` | Change visibility, name, or description |
+| `GET` | `/live/paper/summary` | The totals of your paper runs, see [Paper trading](live_paper.md) |
+| `GET` | `/live/paper/accounts` | The accounts of your paper runs |
+| `GET` | `/live/paper/equity` | The equity curves of your paper runs |
+| `PATCH` | `/live/{runId}` | Change visibility, name, or description, see [Changing a run's visibility, name or description](#changing-a-runs-visibility-name-or-description) |
 | `PUT` | `/live/{runId}/params` | Change parameters while it stays live |
 | `POST` | `/live/{runId}/commands` | Tell it a command while it stays live |
 | `POST` | `/live/{runId}/attachments` | Attach a market-data source to it |
 | `DELETE` | `/live/{runId}/attachments/{attachmentId}` | Detach a source |
+| `GET` | `/live/{runId}/attachments/{attachmentId}/signals` | Read the recording of an attachment's signals, see [Recording the signals of an attachment](#recording-the-signals-of-an-attachment) |
+| `DELETE` | `/live/{runId}/attachments/{attachmentId}/signals` | Delete that recording |
+| `POST` | `/live/{runId}/stream` | Rotate the run's [stream URL](#a-plain-websocket-stream-of-a-run) |
+| `DELETE` | `/live/{runId}/stream` | Revoke the run's stream URL |
 | `GET` | `/live/{runId}/signals` | Read the signals it has already produced |
 | `GET` | `/live/{runId}/deliveries` | What it received from the signal channels that feed it |
 | `GET` | `/live/{runId}/trades` | The trades its paper trading closed |
 | `GET` | `/live/{runId}/instruments` | Every instrument it reads or has read, with what is known of each |
 | `GET` | `/live/{runId}/paper` | Read its paper trading — see [Paper trading](live_paper.md) |
 | `GET` | `/live/{runId}/paper/equity` | Read one paper account's equity curve, in the shape of every [equity curve](equity_curves.md) — see [Paper trading](live_paper.md) |
+| `GET` | `/live/{runId}/paper/summary` | The totals of a paper run, per currency |
+| `GET` | `/live/{runId}/paper/instruments` | The instruments of a paper run, one by one |
+| `GET` | `/live/{runId}/paper/pnl` | The PnL of a paper run over intervals |
 | `POST` | `/live/token` | Mint a WebSocket connection token |
+
+## The start request
+
+`POST /strategy/{strategyId}/live` takes a JSON body, and every field of it is optional: `{}` starts a private run that waits
+for a source and has no paper trading, in the sandbox unless the strategy has already been through it (see [Starting again does not repeat the trial](#starting-again-does-not-repeat-the-trial)). It answers `201` with the run's state, the object
+`GET /strategy/{strategyId}/live` gives, and `streamUrl` when you asked for a stream.
+
+| Field | Type | Default | Effect |
+|---|---|---|---|
+| `sources` | array, at most one source | none | The source the run starts on: `venueType`, `exchange`, `segment`, `type` (`ticker` or `kline`) and `instruments`, see [Sources](#sources). Left out, or `[]`, the run waits with `state: WAITING` until you [attach](#attaching-and-detaching-a-source) one. More than one source is `400` |
+| `params` | object | the strategy's declared defaults | The parameter values the run starts with. They change afterwards only through [`PUT /live/{runId}/params`](#runtime-parameters) |
+| `visibility` | `private` \| `public` | `private` | `public` lists the run in `GET /live/public` and opens its channel to anyone, from the `live` stage on, see [Visibility](#visibility) |
+| `relay` | boolean | `false` | Push the run's signals over its WebSocket channel from the first one, in the sandbox too, where only you can subscribe. It never decides who may read them |
+| `stream` | boolean | `false` | Ask for a [stream URL](#a-plain-websocket-stream-of-a-run), returned as `streamUrl`. Only at start, and it turns `relay` on. A plan that may not broadcast gets `402` |
+| `sandbox` | boolean | `false` | `true` starts in the `sandbox` stage a strategy that has already been through it, see [Starting again does not repeat the trial](#starting-again-does-not-repeat-the-trial). For any other strategy it changes nothing |
+| `storeSignals` | boolean | `false` | Record the signals of each source you attach, see [Recording the signals of an attachment](#recording-the-signals-of-an-attachment). Only for a run started with no source: with a `sources` entry it is `400`. Only at start |
+| `warmFrom` | integer, `0` to `3600` | the platform's choice | Seconds of the feed to replay before the start, see [Warming up](#warming-up-warmfrom). Only at start |
+| `sandboxMinutes` | integer, `5` to `1440` | the shortest trial of your plan | The least time the trial lasts, see [How long the sandbox lasts](#how-long-the-sandbox-lasts-sandboxminutes); less than your plan gives is `429`. Only at start |
+| `name`, `description` | string | none | Labels of the run, returned with it and shown in `GET /live`. `PATCH /live/{runId}` changes them afterwards |
+| `paper` | object | none | Execute the run's hints in simulation, see [Paper trading](live_paper.md#starting-a-run-with-paper-trading). Without it the run has no paper trading |
+
+A field of the wrong type, or a value out of its range, is `400`. Other answers: `402` the plan
+does not include what the request asks for, `404` no such strategy of yours, `409` a run of this strategy is already
+active, and `429` a limit of your plan or the platform at capacity.
 
 ## Lifecycle: sandbox, then live
 
@@ -74,7 +108,8 @@ nothing: it always starts in the sandbox.
 What you can watch while it waits, on `GET`/`PATCH` `.../live`:
 
 - `stage` is `SANDBOX` until the promotion and `LIVE` after it (`LIVE` from the start for a strategy
-  that has already been through the trial, see above).
+  that has already been through the trial, see above). The `stage` of a run is in upper case; the `stage`
+  of a [signal](#signal-shape) names the same two stages in lower case, `sandbox` and `live`.
 - `state` is the run's health right now (see [State of a run](#state-of-a-run)).
 - `gate` is **absent for the whole trial** and appears when it ends, holding the verdict. An
   absent `gate` therefore means "the trial has not finished", never "nobody is evaluating the
@@ -737,6 +772,26 @@ a run's signals whether or not you asked for `relay`.
 Switching back to `private` also disconnects anyone else currently subscribed to that channel —
 best-effort, and it does not undo the visibility change if the disconnect itself fails.
 
+### Changing a run's visibility, name or description
+
+`PATCH /live/{runId}` changes any of the three on a run of yours, in any stage. Send only what changes:
+
+| Field | Type | Effect |
+|---|---|---|
+| `visibility` | `private` \| `public` | as above. Left out, it stays as it was; any other value is `400` |
+| `name`, `description` | string | the run's labels. Left out, each stays as it was; there is no way to clear one |
+
+```
+PATCH /v1/live/6TzAPiPpsOWwBLdLBZCxwH
+{"visibility": "public", "name": "EMA cross, BTC"}
+
+200
+{"runId": "6TzAPiPpsOWwBLdLBZCxwH", "name": "EMA cross, BTC", "visibility": "public", "stage": "SANDBOX", "state": "RUNNING",
+ "sources": [{"venueType": "cex", "exchange": "binance", "segment": "spot", "type": "ticker", "instruments": ["BTC/USDT"]}]}
+```
+
+A run that is not yours, or does not exist, answers `404`.
+
 ## Runtime parameters
 
 `params` on `POST /strategy/{strategyId}/live` only sets the values a run **starts** with. To
@@ -812,7 +867,7 @@ run's signals as they happen, or to send a parameter update over the same connec
 separate REST call, open a WebSocket connection.
 
 The connection speaks the [Centrifugo](https://centrifugal.dev) v6 client protocol (JSON). Its
-machine-readable contract is [`asyncapi.yaml`](../asyncapi.yaml), next to the OpenAPI spec: the
+machine-readable contract is [`asyncapi.yaml`](https://github.com/QTSurfer/qtsurfer-api/blob/main/asyncapi.yaml), next to the OpenAPI spec: the
 URL, every frame, the channel names, the `live.params` call and the error codes, with the signal
 payload shared with the REST schema `LiveSignal`.
 
@@ -850,8 +905,9 @@ the promotion; what the run produced meanwhile then arrives in order, and each s
    `ttl` and `ping` are in seconds. A token that is not accepted closes the socket with close code
    `3500` (`invalid token`). From a client that is neither a browser nor Node, a Python WebSocket library for
    example, this endpoint may be refused at the network edge with a `403`, and a `User-Agent` or an `Origin` of
-   your own does not change that. Such a client reads the run through a [stream URL](#a-plain-websocket-stream-of-a-run)
-   instead.
+   your own does not change that. It is not the `403 error code: 1010` of the REST routes, which a `User-Agent` of your own
+   does fix ([Authentication](auth.md#getting-a-token)): that one concerns the REST requests, this one the connection. Such a
+   client reads the run through a [stream URL](#a-plain-websocket-stream-of-a-run) instead.
 3. **Subscribe to the run's signal channel**, named `sig:<runId>` — for example `sig:6TzAPiPpsOWwBLdLBZCxwH`:
    ```json
    {"id": 2, "subscribe": {"channel": "sig:6TzAPiPpsOWwBLdLBZCxwH"}}
@@ -967,12 +1023,12 @@ Each signal pushed on a `sig:<runId>` channel (the `pub.data` of the `push` fram
 | field | meaning |
 |---|---|
 | `signalId` | Stable id for this exact signal — dedupe on it if your connection ever reconnects mid-stream. |
-| `stage` | `sandbox` or `live`: the stage the run was in when it produced the signal. Only you receive a `sandbox` signal on this channel; everyone allowed onto the channel receives `live` ones. |
+| `stage` | `sandbox` or `live`, in lower case (the `stage` of the run itself is `SANDBOX` or `LIVE`: the same two stages): the stage the run was in when it produced the signal. Only you receive a `sandbox` signal on this channel; everyone allowed onto the channel receives `live` ones. |
 | `paramsVersion` | The parameter set in force when this signal was produced. |
 | `type` | `hint`, `info`, `marker`, or `command` — plus `paper` when reading a `mix` run's history, and `system` when a strategy asks the platform to detach a source (never pushed on this channel, see [A strategy that leaves a source](#a-strategy-that-leaves-a-source)); the history carries `system` only when `type` asks for it (see [Paper trading](live_paper.md#output-separate-or-mix); paper items are never pushed on this channel). |
 | `kind` | `BUY`/`SELL` for a `hint`; the command name for a `command`; `DETACH` for a `system`; absent otherwise. |
-| `eventTsMs` | Market time the signal was produced. |
-| `emittedAtMs` | Time it was published — always ≥ `eventTsMs`. |
+| `eventTsMs` | Market time the signal was produced: the instant of the market data the strategy was reading. It is the clock of everything the run records about the market, so a [paper](live_paper.md) trade is opened and closed at the `eventTsMs` of the `BUY` and the `SELL` hints that made it: its `openedAtMs` and `closedAtMs` in `GET /live/{runId}/trades` are those values, to the millisecond. To match a hint with a trade, compare `eventTsMs`. |
+| `emittedAtMs` | The moment the signal was published, by the platform's clock, always ≥ `eventTsMs`. It follows `eventTsMs` closely while the run reads the market as it happens. It is later when the run was catching up, for instance after a promotion or a restart, when it re-reads data it had not processed: the signals of the stretch it catches up are published together, well after the market time they are about. Never match a hint with a trade on `emittedAtMs`. |
 | `instrument` | The instrument the signal is about: `exchange`, `segment` and `symbol` (`BTC/USDT`). For a `dex` run also `id`, the contract: the address of the pool, or the mint of the token. The `symbol` is the pair as the candles name it and does not identify a token, so act on `id`. |
 | `order` | Present only for a `hint`. |
 | `data` | The signal's own free-form payload: what the strategy put there with `signal.set(...)`. Whoever may read the run may read it, so on a `public` run it is public. A signal whose `data` is over 8 KiB (8,192 bytes of its JSON) is not pushed on this channel; [the history route](#reading-signals-a-run-already-produced) returns it whole. |

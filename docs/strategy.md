@@ -117,7 +117,7 @@ appear here — a name absent from this list may still be valid.
 | `description` | human-readable label, as declared |
 | `defaultValue` | the declared default, as a string. **Absent, not `null`, when none was declared** |
 | `reflected` | `true` — a value is injected into the strategy's field; `false` — only available through the property map |
-| `builtIn` | `true` — one of the base properties the engine gives every strategy (`amnt`, `name`, `enabled`, `multiEntry`, `lockPcnt`, `minPcnt`, `minGain`, `whitelist`, `blacklist`, `warmUpMs`); `false` — one the strategy declares. The base ones are valid sweep keys, so the list is not filtered: this is how a client shows only what the strategy declared. A strategy that declares a property under a base name replaces it (`false`). Absent for a strategy registered before this field existed: it says nothing about the origin, and registering the same source again fills it in |
+| `builtIn` | `true` — one of the base properties the engine gives every strategy (`amnt`, `name`, `enabled`, `multiEntry`, `lockPcnt`, `minPcnt`, `minGain`, `whitelist`, `blacklist`, `warmUpMs`); `false` — one the strategy declares. The base ones are valid sweep keys, so the list is not filtered: this is how a client shows only what the strategy declared. A strategy that declares a property under a base name replaces it (`false`). `backtestEnabled` and `backtestFakeExecution` are not among them, nor in this list at all: they are settings of the backtest job, not properties of a strategy, and `execute` refuses them in `params`. Absent for a strategy registered before this field existed: it says nothing about the origin, and registering the same source again fills it in |
 | `type` | `int`, `long`, `double` (any number with a fraction), `boolean` or `string`: what a client needs to normalise a value, for the axis of a sweep. Absent for a property of any other type and for a strategy registered before this field existed |
 | `min`, `max`, `step` | suggested sweep/range bounds, if declared. **Advisory only, never validated** |
 
@@ -135,7 +135,8 @@ missing member`, which names the declaration to correct: fix the first error and
 ## Request size limits
 
 Every endpoint that reads a request body caps it, and a strategy's source is the biggest body the
-API takes. A body over the cap is refused with `413` and the API's usual JSON error, before it is
+API takes. The table lists them all; a route that takes no body (`POST /live/token`, `POST` and `DELETE`
+`/live/{runId}/stream`, `POST /strategy/{strategyId}/validate`, the dataset upload routes) has no cap. A body over the cap is refused with `413` and the API's usual JSON error, before it is
 read or compiled, and the message names the cap:
 
 ```json
@@ -145,11 +146,12 @@ read or compiled, and the message names the cap:
 | Request | Body cap |
 |---|---|
 | `POST /strategy` — the source | 32 KiB |
-| `POST /backtest/{exchangeId}/{type}/execute`, `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}` | 8 KiB |
 | `POST /backtest/user/{type}/executeSweepGroup` | 16 KiB |
-| `POST /strategy/{strategyId}/live` | 8 KiB |
-| `POST /backtest/{exchangeId}/{type}/prepare`, `PATCH /live/{runId}`, `PUT /live/{runId}/params` | 4 KiB |
-| `POST /datasets`, `POST /datasets/imports` | 1 KiB |
+| `POST /backtest/{exchangeId}/{type}/execute`, `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}`, `POST /strategy/{strategyId}/live`, `POST /datasets/imports`, `POST /signals/channels/{channelId}/notices`, `POST /signals/hook/{hookKey}` | 8 KiB |
+| `POST /backtest/{exchangeId}/{type}/prepare`, `PATCH /live/{runId}`, `PUT /live/{runId}/params`, `POST /live/{runId}/attachments`, `POST /collections`, `PATCH /collections/{collectionId}` | 4 KiB |
+| `POST /live/{runId}/commands`, `POST /signals/channels`, `PATCH /signals/channels/{channelId}` | 2 KiB |
+| `POST /datasets`, `PATCH /datasets/{datasetId}`, `POST /signals/channels/{channelId}/offers`, `POST /signals/subscriptions/{subscriptionId}/runs` | 1 KiB |
+| `POST /signals/offers/{offerId}/codes`, `POST /signals/subscriptions`, `POST /signals/subscriptions/{subscriptionId}/renew` | 512 bytes |
 
 A dataset's data does not travel in a request body: it goes to a presigned URL, see
 [Datasets](datasets.md). The caps are the same for everyone (they are not a plan limit), so a

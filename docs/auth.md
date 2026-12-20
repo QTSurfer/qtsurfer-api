@@ -1,6 +1,7 @@
 # Authentication and scopes — getting a token and seeing what your key may do
 
-Every route except `POST /auth/token` and the public catalogue `GET /live/public` expects a bearer
+Every route except `POST /auth/token`, the public catalogues `GET /live/public` and `GET /signals/channels/public`, and
+the webhook `POST /signals/hook/{hookKey}`, which takes the channel's secret address as its credential, expects a bearer
 JWT (`Authorization: Bearer <token>`). The JWT is short-lived and comes from exchanging your API
 key, issued in the web app, at `POST /auth/token`. The key itself is accepted on that one route
 only.
@@ -25,7 +26,7 @@ curl -X POST https://api.qtsurfer.net/v1/auth/token \
 
 | Field | Notes |
 |---|---|
-| `access_token` | send it as `Authorization: Bearer <token>` on every other call |
+| `access_token` | send it as `Authorization: Bearer <token>` on every other call. The examples of these guides write it as `$TOKEN`: `export TOKEN=<access_token>` |
 | `token_type` | always `Bearer` |
 | `expires_in` | seconds until the token expires. Ask for a new one before then, or on a `401` |
 | `scopes` | what your key may do, [below](#scopes) |
@@ -35,7 +36,9 @@ curl -X POST https://api.qtsurfer.net/v1/auth/token \
 Send a `User-Agent` of your own. A request that carries the default of some HTTP libraries, Python's `urllib`
 among them, is turned away at the network edge before it reaches the API, with a `403` whose body is the plain text
 `error code: 1010` and not the JSON the API answers with. That is not a problem with your key: set a `User-Agent`
-header, the name of your tool is enough, and send the request again. `curl` and browsers send one already.
+header, the name of your tool is enough, and send the request again. `curl` and browsers send one already. The
+refusal that a [live run's WebSocket connection](live.md#receiving-signals-and-updating-parameters-live-the-websocket-connection)
+may meet at the network edge is another one: a `User-Agent` of your own does not change it.
 
 A key that is missing, unknown, revoked or expired is answered `401` with `{"error": "invalid_credentials"}`
 (`AuthTokenRejected` in the API reference). The answer is the same for all four: it does not say which, so
@@ -84,12 +87,12 @@ A key carries scopes: a map from a resource to the actions it may take on it, in
 
 | Resource | Actions | Covers |
 |---|---|---|
-| `exchanges` | `read` | the list of exchanges, their instruments and pools |
+| `exchanges` | `read` | the list of exchanges, their instruments and pools, and their [listing events](exchange_listings.md) |
 | `market_data` | `read` | the hourly ticker and kline downloads |
 | `strategies` | `read`, `write` | list, inspect and read the source of a strategy; compile, validate and delete one |
 | `backtests` | `read`, `write`, `execute` | prepare, run, sweep and cancel backtests; read their status and results |
 | `datasets` | `read`, `write` | list and read your datasets and collections; create, upload, import, move and delete datasets; create, rename and delete collections |
-| `live` | `read`, `write`, `execute` | read live runs, their signals and paper accounts; change a run; start, stop and command one, and manage its stream |
+| `live` | `read`, `write`, `execute` | read live runs, their signals, the recordings of their attachments and their paper accounts, and mint a connection token; change a run and delete a recording; start, stop and command a run, attach and detach its sources, and manage its stream |
 | `signals` | `read`, `write` | read your signal channels, their notices, offers and codes, your subscriptions and what they received; create, change and delete a channel, publish a notice, create offers, mint and revoke codes, redeem a code, renew or cancel a subscription and feed runs from it |
 
 `read` lists and gets. `write` creates, changes, cancels or deletes without running anything.
@@ -101,7 +104,7 @@ A key carries scopes: a map from a resource to the actions it may take on it, in
 
 | Operation | Scope |
 |---|---|
-| `GET /exchanges`, `GET /exchange/{exchangeId}/instruments`, `GET /exchange/{exchangeId}/{segment}/instruments` | `exchanges` : `read` |
+| `GET /exchanges`, `GET /exchange/{exchangeId}/instruments`, `GET /exchange/{exchangeId}/{segment}/instruments`, `GET /listings/{exchangeId}` | `exchanges` : `read` |
 | `GET /exchange/{exchangeId}/tickers/{base}/{quote}`, `GET /exchange/{exchangeId}/klines/{base}/{quote}` | `market_data` : `read` |
 
 **Strategies** — [Strategies](strategy.md)
@@ -130,9 +133,10 @@ A key carries scopes: a map from a resource to the actions it may take on it, in
 
 | Operation | Scope |
 |---|---|
-| `GET /live`, `GET /live/{runId}`, `GET /strategy/{strategyId}/live`, `GET /live/{runId}/signals`, `GET /live/{runId}/deliveries`, `GET /live/{runId}/trades`, `GET /live/{runId}/instruments`, `GET /live/{runId}/paper`, `GET /live/{runId}/paper/equity`, `POST /live/token` | `live` : `read` |
-| `PATCH /live/{runId}`, `PUT /live/{runId}/params` | `live` : `write` |
-| `POST /strategy/{strategyId}/live`, `DELETE /strategy/{strategyId}/live`, `POST /live/{runId}/commands`, `POST /live/{runId}/stream`, `DELETE /live/{runId}/stream` | `live` : `execute` |
+| `GET /live`, `GET /live/{runId}`, `GET /strategy/{strategyId}/live`, `GET /live/{runId}/signals`, `GET /live/{runId}/deliveries`, `GET /live/{runId}/trades`, `GET /live/{runId}/instruments`, `GET /live/{runId}/attachments/{attachmentId}/signals`, `POST /live/token` | `live` : `read` |
+| Paper trading: `GET /live/paper/summary`, `GET /live/paper/accounts`, `GET /live/paper/equity`, `GET /live/{runId}/paper`, `GET /live/{runId}/paper/equity`, `GET /live/{runId}/paper/summary`, `GET /live/{runId}/paper/instruments`, `GET /live/{runId}/paper/pnl` | `live` : `read` |
+| `PATCH /live/{runId}`, `PUT /live/{runId}/params`, `DELETE /live/{runId}/attachments/{attachmentId}/signals` | `live` : `write` |
+| `POST /strategy/{strategyId}/live`, `DELETE /strategy/{strategyId}/live`, `POST /live/{runId}/commands`, `POST /live/{runId}/attachments`, `DELETE /live/{runId}/attachments/{attachmentId}`, `POST /live/{runId}/stream`, `DELETE /live/{runId}/stream` | `live` : `execute` |
 
 **Signal channels** — [Signal channels](signals.md)
 

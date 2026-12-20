@@ -37,20 +37,21 @@ POST /v1/strategy/6bsh31ikwkuivhtgcoa6s4/live
 }
 ```
 
-The block takes the same economics as a backtest's `baseConfig`, with the same defaults and limits,
-so one object moves between a backtest and a live run unchanged, `emulator` included
-([below](#execution-emulator)):
+The block takes the fields of a backtest's `baseConfig` and means the same by them, so the economics of a backtest
+move to a live run in one object, `emulator` included ([below](#execution-emulator)), plus `output` and `accounts`, which
+only a live run has. Four defaults and limits are a paper run's own, said where each field is described: the upper bound of
+`initialFunding`, the default of `percentAmountToLock`, what an omitted `emulator` does, and the default `landing` of `amm`:
 
 | field | default | meaning |
 |---|---|---|
-| `initialFunding` | `100` | Starting capital of each account, in that account's quote currency. At most 1,000,000,000. With `accounts: instrument` it is the capital of EACH instrument's account, never the run's total. |
+| `initialFunding` | `100` | Starting capital of each account, in that account's quote currency. At most 1,000,000,000, a bound that `baseConfig.initialFunding` of a backtest does not have. With `accounts: instrument` it is the capital of EACH instrument's account, never the run's total. |
 | `feeRate` | `0.001` | Fee rate for both sides (0.001 = 0.1%). |
 | `buyFeeRate` / `sellFeeRate` | `feeRate` | Per-side rates; override `feeRate`. |
 | `feeLeg` | `RECEIVED` | Which asset fees are charged in: `RECEIVED`, `QUOTE` or `BASE`. |
-| `percentAmountToLock` | see below | Share of the account's funds each entry locks, in percent (0–100], never more than the balance that is free. |
+| `percentAmountToLock` | `10` with `accounts: currency`; `100` with `accounts: instrument` | Share of the account's funds each entry locks, in percent (0–100], never more than the balance that is free. Left out, the strategy's own size applies when it sets one, and otherwise the default of the account mode: a shared account holds back most of its funds for the other pairs, an account per instrument locks everything free, as a backtest does (see [Sizing](#starting-a-run-with-paper-trading) and [One account per instrument](#one-account-per-instrument)). |
 | `output` | `separate` | `separate`, or `mix` to also write paper items into the run's signals (see [below](#output-separate-or-mix)). |
 | `accounts` | `currency` | `currency`: one shared account per quote currency. `instrument`: one isolated account per instrument, each with its own `initialFunding` (see [One account per instrument](#one-account-per-instrument)). |
-| `emulator` | none | How the accounts fill their orders: `{kind, params}`, the same object as a sweep's [`baseConfig.emulator`](backtest_sweep.md#execution-emulator). Omitted: the curve of a pool for a run on Solana pools, the default execution otherwise (see [below](#execution-emulator)). |
+| `emulator` | none | How the accounts fill their orders: `{kind, params}`, the same object as a sweep's [`baseConfig.emulator`](backtest_sweep.md#execution-emulator). Omitted: the curve of a pool for a run on Solana pools, the default execution otherwise (see [below](#execution-emulator)), where a backtest with none always has the default execution. |
 
 The run's own `GET /strategy/{strategyId}/live` returns the block as accepted: `feeRate` resolved
 into `buyFeeRate`/`sellFeeRate`, defaults filled in, `feeLeg` upper-cased.
@@ -91,8 +92,9 @@ the size of an order moves the price it gets. So:
 
 - Every account of the run trades on its own instance of the emulator, fixed when the run starts.
 - An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) charges its fees in the quote
-  asset and brings its own. Leave `feeRate`, `buyFeeRate`, `sellFeeRate` and `feeLeg` out: the
-  default values are accepted and have no effect, and any other rate, or `feeLeg: BASE`, is `400`.
+  asset and brings its own. Leave `feeRate`, `buyFeeRate`, `sellFeeRate` and `feeLeg` out: `feeRate` at its
+  default and `feeLeg` as `RECEIVED` or `QUOTE` are accepted and have no effect, and any `buyFeeRate` or
+  `sellFeeRate`, any other `feeRate` and `feeLeg: BASE` are `400`.
   Amounts are in the quote asset of the pool, so `initialFunding` is a quantity of it.
 - `GET /strategy/{strategyId}/live` returns the block as you sent it, except that an emulator you
   named is returned with every default filled in (`auto` with a `venue` as the kind it picked) and
@@ -231,7 +233,7 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
 | `unrealisedPnl` | What its open positions are worth over their cost as of the last mark, in the account's currency: the sum of `unrealisedPnl` over `openPositions`. `0` when it holds nothing. Absent while any of its positions has no current mark. |
 | `totalPnl` | `realisedPnl` plus `unrealisedPnl`; absent when `unrealisedPnl` is. When `equityKind` is `mark` and it is present, it is `equity` minus `initialFunding`. |
 | `trades` | Closed trades. |
-| `gaps` | Times open positions were lost because the run was restarted with them open (see [Gaps](#gaps)). |
+| `gaps` | Times open positions were lost because the run was restarted, or promoted from the sandbox to `live`, with them open (see [Gaps](#gaps)). |
 | `openPositions` | What is held now: `base` in the base asset, `cost` in the account's currency. It is valued as it stands at its instrument's price in the account's latest mark: `markPrice` (that price), `markedAtMs` (when) and `unrealisedPnl` (`base` times `markPrice`, minus `cost`). Only a position whose instrument was not in that mark (opened since) has none of those three, until the next one. |
 | `kpi` | The same KPIs a backtest reports, over the trades closed so far; absent until the first one. |
 | `effective` | What the account trades on, with every default filled in: its `emulator` and its `economy`. See [Run info](#run-info). Absent for an account that has not recorded it. |
@@ -395,7 +397,7 @@ you start a run with says what you asked for; `effective` says what the account 
 | Field | Notes |
 |---|---|
 | `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the account trades on, with every default filled in. For a run that named none, or left it to its sources (`auto`), the kind that was picked for this account when it opened: `{"kind": "classic"}`, the default execution, on an exchange, and the pool's on a pool |
-| `economy` | `funding` (the account's own `initialFunding`), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock`: the share of the account each entry locks when the strategy does not size it itself, which is the one of the `paper` block, and without one the default of the account mode (10 on a shared account, `100` with an account per instrument, see [Sizing](#starting-a-run-with-paper-trading)). `buyFee` and `sellFee` are the fees the account is charged: with the `classic` emulator and its default `feeModel`, `fixed`, its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
+| `economy` | `funding` (the account's own `initialFunding`, in its quote currency), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock`: the share of the account each entry locks when the strategy does not size it itself, which is the one of the `paper` block, and without one the default of the account mode (10 on a shared account, `100` with an account per instrument, see [Sizing](#starting-a-run-with-paper-trading)). `buyFee` and `sellFee` are the fees the account is charged: with the `classic` emulator and its default `feeModel`, `fixed`, its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
 
 With an account per instrument each account has its own `effective`.
 
@@ -506,7 +508,7 @@ It is one series of running equity, made of two kinds of point:
 | closed trade | after every closed trade, of any pair | capital plus realised PnL |
 | mark | periodically, while any position is open | capital plus realised PnL plus the open positions at market price |
 
-Where the run was restarted with positions open, those positions are lost (see [Gaps](#gaps)) and the
+Where the run was restarted or promoted with positions open and they were lost (see [Gaps](#gaps)), the
 curve has no value there: that moment is listed in `gaps`, beside the curve, and is not a point of it.
 
 For the run above, from its start:
@@ -903,7 +905,7 @@ shortened here to `…`. `kind` says what the item is:
 | `equity` | after each closed trade | `null` | `currency`, `equity` |
 | `kpi` | after each closed trade | `null` | `currency` and the KPIs of [Reading an account](#reading-an-account) |
 | `mark` | periodically while positions are open | `null` | `currency`, `equity`, `realisedPnl`, `unrealisedPnl`, `openPositions` (how many) and `positions`, one entry per open position: `instrument`, `base`, `cost`, `markPrice`, `unrealisedPnl` (their `unrealisedPnl` add up to the mark's) |
-| `gap` | open positions lost at a restart | the pair | `currency`, `base`, `cost` |
+| `gap` | open positions lost at a restart or a promotion | the pair | `currency`, `base`, `cost` |
 
 `equity`, `kpi` and `mark` are about a whole account, so their `instrument` is `null` and
 `data.currency` names the account. `type` combines with `instrument`:
@@ -925,12 +927,25 @@ over: each open position is reported as a `gap`, with what it held, and is no lo
 ```
 
 A gap is not a point of the curve: the curve lists its time in `gaps`, and the account's `gaps`
-counts them. In a `mix` run the matching signal names the pair and what was held:
+counts them. **On a shared account, which instrument it was about is said only in a `mix` run.** With `output: separate` and
+`accounts: currency`, `gaps` holds the count and the times of the account and no instrument: nothing
+in `GET /live/{runId}/paper` or in the curve names the pair, and the curve of one instrument has an empty `gaps`. With
+`output: mix` the matching signal names the pair and what was held:
 
 ```json
 {"type": "paper", "kind": "gap", "instrument": {"exchange": "binance", "segment": "spot", "symbol": "ETH/USDT"},
  "data": {"currency": "USDT", "base": 0.05948, "cost": 160.0}, …}
 ```
+
+**A promotion is a restart for paper trading.** When a run in the sandbox is promoted to `live` its paper account starts
+again from its record, as after a restart. A position open then can be lost, and is then reported as a gap, as at a
+restart; an order not yet filled is not carried over, and it is not reported. Read `gaps` rather than assume either way.
+
+**A hint is not a fill.** The `BUY` and `SELL` hints in a run's signals say what the strategy asked for, not what an
+account executed. A `BUY` hint followed by a `SELL` hint, with no closed trade and no open position behind them, can come
+from a position lost in a gap: the `SELL` then finds nothing to close, it produces no paper item, and the hint is still
+published. Compare the `eventTsMs` of the hints with the times in the account's `gaps`, which are market times too. An
+order that the pool of an `amm` emulator refuses is not reported either, as [above](#execution-emulator).
 
 A source that is [detached](live.md#attaching-and-detaching-a-source) while the run goes on reports a gap the same way: each
 position that was open in one of that source's instruments is a `gap` and is no longer counted, and the run's other

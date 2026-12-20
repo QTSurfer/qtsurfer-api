@@ -35,14 +35,14 @@ To run one grid over several of your datasets at once and rank every parameter v
 | `sweep` | [`SweepSpecRequest`](#sweep--sweepspecrequest) | — | required — the grid itself |
 | `baseConfig` | [`SweepBaseConfig`](#baseconfig--sweepbaseconfig) | — | backtest config shared by every trial |
 | `walkForward` | [`WalkForwardRequest`](#walk-forward-validation) | — | opt in to out-of-sample validation instead of a flat sweep |
-| `equityCurve` | [`EquityCurveRequest`](equity_curves.md#sweeps-select-retain-and-fetch-curves) | `{mode: "auto"}` | select retained trial curves and their default response transform |
+| `equityCurve` | [`EquityCurveRequest`](equity_curves.md#sweeps-select-retain-and-fetch-curves) | `{mode: "auto"}`, which retains no curve | select retained trial curves and their default response transform. `topN` or `topPct` is what keeps curves: with `auto`, as with `none`, no row has one |
 | `storeSignals` | boolean | `false` | store signals for every trial; keep `false` for normal sweeps |
 | `shards` | integer ≥ 0 | `0` | requested horizontal shard count; `0` selects automatically |
 | `minTradeFloor` | integer ≥ 0 | `30` | trials below this trade count are flagged (`belowTradeFloor`) but stay in the results |
 | `offset` | string | — | attach every trial late: a duration after the first data point or an ISO-8601 date-time, as a [backtest](backtest_execute.md#attaching-late-as-live-does) takes it |
 | `offsets` | array of string, 2–16 | — | run the grid at several late attaches in one sweep, each value as `offset` takes it, and rank every parameter vector by its worst one. Not with `offset` or `walkForward`; see [Several attach offsets in one sweep](#several-attach-offsets-in-one-sweep) |
 | `attachDelay` | string | `0s` | a duration from the notice to the first data point; adds to `offset`, or to each of `offsets` |
-| `attachContext` | object | — | text the strategy of every run reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, lower-case keys such as `risk.score` (at most 64 characters), string values of 1 to 256 characters. One map for the whole sweep, every offset and fold included. `{}` or `null` is the same as leaving it out. See [Notice data in a sweep](#notice-data-in-a-sweep) |
+| `attachContext` | object | — | text the strategy of every run reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, keys such as `risk.score` or `delaySec` (at most 64 characters, case kept as sent), string values of 1 to 256 characters. One map for the whole sweep, every offset and fold included. `{}` or `null` is the same as leaving it out. See [Notice data in a sweep](#notice-data-in-a-sweep) |
 
 #### `sweep` — `SweepSpecRequest`
 
@@ -93,7 +93,7 @@ Applied identically to every trial in the sweep.
 | `feeRate` | number ≥ 0 | `0.001` | |
 | `buyFeeRate` / `sellFeeRate` | number ≥ 0 | — | override `feeRate` per side |
 | `feeLeg` | `RECEIVED` \| `QUOTE` \| `BASE` | `RECEIVED` | |
-| `percentAmountToLock` | number, 0 < n ≤ 100 | — | |
+| `percentAmountToLock` | number, 0 < n ≤ 100 | — | share of the account's funds each entry locks, in percent. Left out, an entry locks everything that is free. A live run's [`paper` block](live_paper.md#starting-a-run-with-paper-trading) has a default of its own |
 | `emulator` | object `{kind, params}` | — | how orders are filled, see [Execution emulator](#execution-emulator) |
 
 #### Execution emulator
@@ -111,8 +111,8 @@ its [`paper`](live_paper.md#execution-emulator) block.
 | `auto` | when you know the venue, not the details | `{venue: "cex"}` is `classic`; `{venue: "dex", protocol: "pumpCurve" \| "pumpSwap"}` is `amm` |
 
 With `amm`, or `auto` on a DEX, leave `feeRate`, `buyFeeRate`, `sellFeeRate` and `feeLeg` out: the
-pool sets the fees. A rate other than the default, or `feeLeg: BASE`, is `400`; the defaults are
-accepted and have no effect. `initialFunding` is in the quote asset and matters here, because the
+pool sets the fees. `feeRate` at its default and `feeLeg` as `RECEIVED` or `QUOTE` are accepted and
+have no effect; any `buyFeeRate` or `sellFeeRate`, any other `feeRate` and `feeLeg: BASE` are `400`. `initialFunding` is in the quote asset and matters here, because the
 size of an order moves its price.
 
 ```json
@@ -311,7 +311,7 @@ curl "https://api.qtsurfer.net/v1/backtest/binance/ticker/executeSweep/$PREPARE_
       "runIx": 12, "rank": 1,
       "params": {"rsiPeriod": 16, "useTrendFilter": true},
       "sharpe": 1.84, "plateauScore": 1.61, "neighbourCount": 6,
-      "sortino": 2.10, "pnl": 812.40, "pnlPct": 8.12, "cagr": 0.31,
+      "sortino": 2.10, "pnl": 8.12, "pnlPct": 8.12, "cagr": 0.31,
       "maxDdPct": 6.4, "trades": 118, "winRate": 0.576,
       "belowTradeFloor": false, "aborted": false, "runtimeMs": 842
     }
@@ -448,17 +448,17 @@ Two other views:
       "offset": "14m", "attachedAt": 1765967042000,
       "params": {"rsiPeriod": 16, "useTrendFilter": true},
       "sharpe": 0.92, "plateauScore": 0.74, "neighbourCount": 6,
-      "sortino": 1.18, "pnl": 301.20, "pnlPct": 3.01, "cagr": 0.11,
+      "sortino": 1.18, "pnl": 3.01, "pnlPct": 3.01, "cagr": 0.11,
       "maxDdPct": 9.8, "trades": 64, "winRate": 0.531,
       "belowTradeFloor": false, "aborted": false, "runtimeMs": 790,
       "byOffset": [
-        {"offset": "6m",  "attachedAt": 1765966562000, "runIx": 12,  "sharpe": 1.84, "sortino": 2.10, "pnl": 812.40,
+        {"offset": "6m",  "attachedAt": 1765966562000, "runIx": 12,  "sharpe": 1.84, "sortino": 2.10, "pnl": 8.12,
          "pnlPct": 8.12, "cagr": 0.31, "maxDdPct": 6.4, "trades": 118, "winRate": 0.576,
          "belowTradeFloor": false, "aborted": false},
-        {"offset": "10m", "attachedAt": 1765966802000, "runIx": 56,  "sharpe": 1.31, "sortino": 1.62, "pnl": 544.70,
+        {"offset": "10m", "attachedAt": 1765966802000, "runIx": 56,  "sharpe": 1.31, "sortino": 1.62, "pnl": 5.45,
          "pnlPct": 5.45, "cagr": 0.19, "maxDdPct": 7.9, "trades": 91, "winRate": 0.549,
          "belowTradeFloor": false, "aborted": false},
-        {"offset": "14m", "attachedAt": 1765967042000, "runIx": 100, "sharpe": 0.92, "sortino": 1.18, "pnl": 301.20,
+        {"offset": "14m", "attachedAt": 1765967042000, "runIx": 100, "sharpe": 0.92, "sortino": 1.18, "pnl": 3.01,
          "pnlPct": 3.01, "cagr": 0.11, "maxDdPct": 9.8, "trades": 64, "winRate": 0.531,
          "belowTradeFloor": false, "aborted": false}
       ]
@@ -507,8 +507,9 @@ curl -X POST "https://api.qtsurfer.net/v1/backtest/user/ticker/executeSweep/$PRE
 }
 ```
 
-- **The limits are those of a notice's `data`.** Up to 32 entries; each key lower case, starting with a letter and made of
-  letters, digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters; each value a string of 1 to 256
+- **The limits are those of a notice's `data`.** Up to 32 entries; each key starting with a letter and made of letters of
+  either case, digits and `_`, with parts separated by `.` (`risk.score`, `delaySec`), up to 64 characters, kept in the case
+  it was sent in (two keys that differ only in case, such as `delaySec` and `delaysec`, are `400`); each value a string of 1 to 256
   characters with no control characters. A number is sent as text (`"72"`), and a value that is not a string is `400`. So
   is a map outside any other limit: the message says what is wrong, and nothing is created.
 - **One map for the whole sweep.** Every parameter vector reads the same data. With
@@ -539,7 +540,7 @@ in the result of a [group](#reading-a-group). A field that does not apply is lef
 | `apiVersion` | the version of the API that accepted the request |
 | `contractVersion` | the version of this contract that the API implemented when it accepted the request |
 | `emulator` | the [execution emulator](#execution-emulator) the run traded on. Always there: `{"kind": "classic"}` when the request named none, which is the default execution. For a sweep it can be the emulator as the request named it until the first run has finished, and is the one the engine resolved, every default filled in, from then on |
-| `economy` | the funding and fees the run used, every default filled in: `funding`, `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE`. In a sweep, a field that a parameter of the plan sets for each run (`lockPcnt`, `amnt`, `backtestFunding`, `backtestFeeRate`, `backtestBuyFeeRate`, `backtestSellFeeRate`, `backtestFeeLeg`) is left out: the runs differ in it |
+| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE`. In a sweep, a field that a parameter of the plan sets for each run (`lockPcnt`, `amnt`, `backtestFunding`, `backtestFeeRate`, `backtestBuyFeeRate`, `backtestSellFeeRate`, `backtestFeeLeg`) is left out: the runs differ in it |
 | `firstDataAt` | the instant of the first data point the strategy was given, epoch milliseconds like `attachedAt`. Only in the result of a [backtest](backtest_execute.md#run-info); a sweep and a group do not carry it |
 | `configHash` | a fingerprint of the configuration: `sha256:` and 64 lower case hexadecimal digits |
 
@@ -581,8 +582,9 @@ not just which ones won. The data splits into sequential folds; each optimizes t
 its own window and is scored **only** on the window immediately after — data its winner was not
 chosen on. Omit the block and nothing about the sweep changes, including the response shape.
 
-The cost is why it's opt-in: `folds × totalRuns` backtests, so 4 folds over a 500-point grid is
-2004 runs where the plain sweep is 500. A request exceeding the server's sweep budget is a `400`.
+The cost is why it's opt-in: `folds × (grid size + 1)` backtests, since each fold runs the whole grid on its own window
+and then one more run, its winner on the window after it. So 4 folds over a 500-point grid is 4 × 501 = 2004 runs where
+the plain sweep is 500. A request whose `folds × grid size` is over the platform's ceiling on the runs of one sweep is a `400`.
 
 ### `WalkForwardRequest`
 
@@ -777,7 +779,7 @@ scopes](auth.md#the-scope-each-operation-requires).
 | `strategyId` | string | — | required |
 | `sweep` | [`SweepSpecRequest`](#sweep--sweepspecrequest) | — | required — the grid, the same for every dataset, with one seed for all of them |
 | `baseConfig` | [`SweepBaseConfig`](#baseconfig--sweepbaseconfig) | — | backtest config shared by every trial of every dataset |
-| `equityCurve` | [`EquityCurveRequest`](equity_curves.md#sweeps-select-retain-and-fetch-curves) | `{mode: "auto"}` | which trials keep a curve, in the sweep of each dataset. `topN` and `topPct` choose the trials by each dataset's own ranking under `sweep.objective`, not by the group's [`rank`](#ranking) |
+| `equityCurve` | [`EquityCurveRequest`](equity_curves.md#sweeps-select-retain-and-fetch-curves) | `{mode: "auto"}`, which retains no curve | which trials keep a curve, in the sweep of each dataset. `topN` and `topPct` choose the trials by each dataset's own ranking under `sweep.objective`, not by the group's [`rank`](#ranking); with `auto`, as with `none`, no trial keeps one |
 | `minTradeFloor` | integer ≥ 0 | `30` | as for a sweep, in the sweep of each dataset |
 | `shards` | integer ≥ 0 | `0` | requested shard count of the sweep of each dataset; `0` selects automatically |
 | `collectionId` | string | — | run the datasets of this [collection](datasets.md#collections) that you have not deleted |
@@ -1031,9 +1033,9 @@ until `status` is no longer `RUNNING` to read the leaderboard of the whole group
       "datasets": 3, "entries": 3, "wins": 3, "winRate": 1,
       "totalPnlPct": 5.5, "aborted": false,
       "byDataset": [
-        {"datasetId": "ds_3f9a1c2e7b0d4a5f", "trades": 58, "entered": true, "pnlPct": 1.9, "pnl": 190.0, "aborted": false},
-        {"datasetId": "ds_8e2b4f19c6a03d7e", "trades": 41, "entered": true, "pnlPct": 1.2, "pnl": 120.0, "aborted": false},
-        {"datasetId": "ds_c41d07ab9e5f2638", "trades": 73, "entered": true, "pnlPct": 2.4, "pnl": 240.0, "aborted": false}
+        {"datasetId": "ds_3f9a1c2e7b0d4a5f", "trades": 58, "entered": true, "pnlPct": 1.9, "pnl": 1.9, "aborted": false},
+        {"datasetId": "ds_8e2b4f19c6a03d7e", "trades": 41, "entered": true, "pnlPct": 1.2, "pnl": 1.2, "aborted": false},
+        {"datasetId": "ds_c41d07ab9e5f2638", "trades": 73, "entered": true, "pnlPct": 2.4, "pnl": 2.4, "aborted": false}
       ]
     },
     {
@@ -1041,9 +1043,9 @@ until `status` is no longer `RUNNING` to read the leaderboard of the whole group
       "datasets": 3, "entries": 3, "wins": 2, "winRate": 0.667, "profitRatio": 3.75,
       "totalPnlPct": 3.3, "aborted": false,
       "byDataset": [
-        {"datasetId": "ds_3f9a1c2e7b0d4a5f", "trades": 64, "entered": true, "pnlPct": 3.0, "pnl": 300.0, "aborted": false},
-        {"datasetId": "ds_8e2b4f19c6a03d7e", "trades": 37, "entered": true, "pnlPct": -1.2, "pnl": -120.0, "aborted": false},
-        {"datasetId": "ds_c41d07ab9e5f2638", "trades": 52, "entered": true, "pnlPct": 1.5, "pnl": 150.0, "aborted": false}
+        {"datasetId": "ds_3f9a1c2e7b0d4a5f", "trades": 64, "entered": true, "pnlPct": 3.0, "pnl": 3.0, "aborted": false},
+        {"datasetId": "ds_8e2b4f19c6a03d7e", "trades": 37, "entered": true, "pnlPct": -1.2, "pnl": -1.2, "aborted": false},
+        {"datasetId": "ds_c41d07ab9e5f2638", "trades": 52, "entered": true, "pnlPct": 1.5, "pnl": 1.5, "aborted": false}
       ]
     },
     {
@@ -1052,8 +1054,8 @@ until `status` is no longer `RUNNING` to read the leaderboard of the whole group
       "totalPnlPct": 0.5, "aborted": false,
       "byDataset": [
         {"datasetId": "ds_3f9a1c2e7b0d4a5f", "trades": 0, "entered": false, "pnlPct": 0.0, "pnl": 0.0, "aborted": false},
-        {"datasetId": "ds_8e2b4f19c6a03d7e", "trades": 33, "entered": true, "pnlPct": 0.9, "pnl": 90.0, "aborted": false},
-        {"datasetId": "ds_c41d07ab9e5f2638", "trades": 29, "entered": true, "pnlPct": -0.4, "pnl": -40.0, "aborted": false}
+        {"datasetId": "ds_8e2b4f19c6a03d7e", "trades": 33, "entered": true, "pnlPct": 0.9, "pnl": 0.9, "aborted": false},
+        {"datasetId": "ds_c41d07ab9e5f2638", "trades": 29, "entered": true, "pnlPct": -0.4, "pnl": -0.4, "aborted": false}
       ]
     }
   ]

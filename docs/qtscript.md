@@ -53,7 +53,7 @@ on a one-minute window, emitting a signal on each threshold.
 
 | Part | What it does | Example |
 |---|---|---|
-| `strategy` | The first line: the name and, optionally, the data source (`ticker` by default, `kline`, `funding`) | `strategy "RSI reversion"` · `strategy Bars kline` |
+| `strategy` | The first line: the name and, optionally, the data source (`ticker` by default, `kline`, `funding`). The name is a quoted text, or one identifier without quotes (`Bars`); a name with spaces needs the quotes | `strategy "RSI reversion"` · `strategy Bars kline` |
 | `param` | A configurable value. The type comes from the literal (`9` → `int`, `0.5` → `double`, `true` → `boolean`, `"text"` → `String`). **The name is the key** that a run's `params` and a sweep axis use | `param rsiLow = 30 "Oversold"` |
 | `init { }` | Optional. Plain Java run once when the strategy is built — engine setters | `init { setPercentGain(0.5); }` |
 | `instruments` | Optional. Which markets: pairs (`BASE/QUOTE`, either side may be `*`), regular expressions (`~"..."`, matched against the whole symbol), or a Java body for full control | `instruments */usdt` · `instruments btc/usdt, eth/*` |
@@ -314,8 +314,9 @@ these messages:
 - `uses needs the indicators to bring in: uses pro.* or uses pro.adx, pro.ichimoku`, when nothing follows `uses`.
 - `expected pro.* or pro.<indicator>, found 'pro'`, for `uses pro`.
 - `unknown set 'ta': the only set is pro`, for a set that does not exist.
-- `unknown pro indicator 'zscore': the pro indicators are adx, cmf, garmanKlass, ichimoku, kurtosis, mfi, obv, parkinson,
-  rogersSatchell, superTrend, vwap, yangZhang`, for a member that does not exist.
+- `unknown pro indicator 'zscore': the pro indicators are acceleratorOscillator, adaptiveFisherTransform, adl, adx, …, yangZhang, zScore`,
+  for a member that does not exist. The message lists every pro indicator (it is cut here), and the names are case-sensitive:
+  the one asked for above is `zScore`, with a capital `S`, not `zscore`.
 - `expected pro.* or pro.<indicator> here`, for a comma with nothing after it, as in `uses pro.adx,`.
 - `expected pro.* or pro.<indicator>, found 'pro.adx pro.obv'`, for two members with no comma between them.
 
@@ -632,9 +633,9 @@ Inside either body `$context` is the attachment, with these accessors and nothin
 | `$context.hasInstrument("BTC/USDT")` | whether it reads that instrument |
 | `$context.isWarmingUp()` | whether the attachment has a warm-up to replay (`warmFrom` above `0`) |
 | `$context.getReason()` | never `null`: `""` in `onAttach`; in `onDetach` one of `"OWNER"`, `"REFUSED"`, `"POOL_GONE"`, `"CAPACITY"`, `"FUNDS"` or `"STRATEGY"`. A source dropped for lack of data, and a `dex` pool of a pair the run already reads (`SAME_PAIR` on the attachment), arrive as `"REFUSED"` |
-| `$context.getData("signal.score")` | the value the notice that made this attachment carried under that key, a `String`; `""` when it carried none, and for an attachment that does not come from a notice. In a backtest or a sweep, the value of that key in the request's `attachContext`, and `""` without one |
+| `$context.getData("signal.score")` | the value the notice that made this attachment carried under that exact key (case included), a `String`; `""` when it carried none, and for an attachment that does not come from a notice. In a backtest or a sweep, the value of that key in the request's `attachContext`, and `""` without one |
 | `$context.hasData("signal.score")` | whether the notice (in a backtest or a sweep, the `attachContext`) carried that key |
-| `$context.getDataCount()`, `$context.getDataKey(i)` | how many entries the notice (or the `attachContext`) carried, and the `i`th key, in alphabetical order |
+| `$context.getDataCount()`, `$context.getDataKey(i)` | how many entries the notice (or the `attachContext`) carried, and the `i`th key, in ascending order of its characters (upper case before lower case) |
 
 The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: text values, as they
 were sent (see [What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A strategy that

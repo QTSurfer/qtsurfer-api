@@ -162,7 +162,7 @@ POST /signals/channels/{channelId}/notices
 | `source` | Required. The instrument: a source as a start takes it (see [Sources](live.md#sources)), without `type` and with the instruments named one by one. For a `cex` source, 1 to 10 pairs, with no `*`. For a `dex` source, exactly one pool. |
 | `ref` | Optional, up to 64 characters. It names the alert, not the instrument: the instrument is already in `source`. The same `ref` to the same channel answers the notice it made while that notice has not expired (before its `expiresAtMs`), so a retried request or a repeated alert is safe, and that repeat does not count against the channel's rate. Once the notice has expired, the same `ref` makes a new notice, which counts against the rate like any other: an alert about the same instrument a while later is delivered. |
 | `expiresIn` | Optional, `1` to `3600` seconds, `300` by default. A delivery not made by then is `EXPIRED`. A subscription whose delay is longer than this never receives the notice. |
-| `data` | Optional. Text for buyers to read with the notice: up to 32 entries. Keys are lower case (letters, digits, `_`, parts separated by `.`), up to 64 characters. Values are 1 to 256 characters with no control characters. The strategy of a run the notice feeds reads them in `onAttach`: see [What the strategy reads from a notice](#what-the-strategy-reads-from-a-notice). |
+| `data` | Optional. Text for buyers to read with the notice: up to 32 entries. Keys start with a letter and are letters of either case, digits and `_`, in parts separated by `.`, up to 64 characters; a key keeps the case it was sent in, and two keys that differ only in case (`delaySec` and `delaysec`) are `400`. The rules are the same for a backtest's `attachContext`. Values are 1 to 256 characters with no control characters. The strategy of a run the notice feeds reads them in `onAttach`: see [What the strategy reads from a notice](#what-the-strategy-reads-from-a-notice). |
 
 `deliveries` is how many runs the notice goes to: those fed, when it is published, by a subscription that is active
 and not expired. What each delivery did is the buyer's to read; `GET /signals/channels/{channelId}/notices` shows you
@@ -194,7 +194,8 @@ A notice reaches a run as a source attached to it, and the strategy of that run 
 The attachment carries the `data` of the notice, so a strategy can decide with its own thresholds on what the provider
 said. In QTScript, `$context.getData("signal.score")` is the value of that key as text, and `""` when the notice did not
 carry it; `$context.hasData(key)`, `$context.getDataCount()` and `$context.getDataKey(i)` say what was sent. A Java
-strategy reads the same four from the `StrategyContext` it is given.
+strategy reads the same four from the `StrategyContext` it is given. A key is found by its exact text, case included, so
+agree on one spelling per field with the buyers of the channel (for example `delaySec`) and keep to it.
 
 - **The values are text, as they were sent.** What is a number, and what a score has to reach, is the strategy's to
   decide; a provider may send anything within the limits above, so a strategy parses defensively.

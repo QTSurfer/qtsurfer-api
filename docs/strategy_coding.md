@@ -40,22 +40,36 @@ emits an executable buy signal even if no chart metadata is attached.
 
 The [README example](../README.md#strategy-example) deliberately emits both. It publishes an
 information signal on every window update so the indicator series can be inspected, but emits a
-buy or sell only when the moving averages cross:
+buy or sell only when the moving averages cross. `createInfoSignal()` and the `emit` helpers belong to the window listener,
+so this is the `onChange` of a listener that extends `AbstractWindowListener` (see [Signal helpers](#signal-helpers)):
 
 ```java
+import com.wualabs.qtsurfer.engine.core.state.StateStore;
 import com.wualabs.qtsurfer.engine.strategy.event.signal.InfoStrategySignal;
 
-InfoStrategySignal signal = createInfoSignal();
-signal.set("fast", fast);
-signal.set("slow", slow);
+@Override
+public void onChange(StateStore store, double prev, double actual) {
+    double price = indicators.getValue("price");
+    double fast = indicators.getValue("fast");
+    double slow = indicators.getValue("slow");
 
-if (isBullish && !wasBullish) {
-    emitBuy(price);
-} else if (!isBullish && wasBullish) {
-    emitSell(price);
+    InfoStrategySignal signal = createInfoSignal();
+    signal.set("fast", fast);
+    signal.set("slow", slow);
+
+    boolean wasBullish = store.is("bullish");
+    boolean isBullish = fast > slow;
+
+    if (isBullish && !wasBullish) {
+        store.set("bullish");
+        emitBuy(price);
+    } else if (!isBullish && wasBullish) {
+        store.unset("bullish");
+        emitSell(price);
+    }
+
+    emitSignal(signal);
 }
-
-emitSignal(signal);
 ```
 
 ## Signal helpers
@@ -183,6 +197,8 @@ bound to the current strategy and instrument. Populate it with `set` and emit it
 ```java
 import com.wualabs.qtsurfer.engine.strategy.event.signal.InfoStrategySignal;
 
+// in the onChange of a listener that extends AbstractWindowListener,
+// with price, fast and slow read from the indicators
 InfoStrategySignal signal = createInfoSignal();
 signal.set("price", price);
 signal.set("fast", fast);
@@ -520,11 +536,20 @@ A live run can start with no market-data source and have one attached, detached 
 methods of `Strategy`, empty unless you override them:
 
 ```java
+import com.wualabs.qtsurfer.engine.core.KlineInterval;
+import com.wualabs.qtsurfer.engine.strategy.AbstractKlineStrategy;
 import com.wualabs.qtsurfer.engine.strategy.StrategyContext;
+import java.util.HashSet;
+import java.util.Set;
 
 public class Watcher extends AbstractKlineStrategy {
 
     private final Set<String> watching = new HashSet<>();
+
+    @Override
+    public KlineInterval getInterval() {
+        return KlineInterval.s1;
+    }
 
     @Override
     public void onAttach(StrategyContext context) {
@@ -547,8 +572,8 @@ without segments); `getVenueType()` (the enum `VenueType`: `CEX`, `DEX`) and `ge
 `Ticker`, `KLine`, `FundingRate`), with `getVenueTypeName()` (`"cex"` or `"dex"`) and `getTypeName()` (`"ticker"`,
 `"kline"` or `"funding"`) as the same values in text; `getInstrumentCount()`, `getInstrument(int)` (the symbol),
 `hasInstrument(String)` and `instrumentList()`; `isWarmingUp()`; `getData(String)` (the text the notice that made the
-attachment carried under that key, `""` when it carried none), `hasData(String)`, `getDataCount()` and `getDataKey(int)` (the
-keys, in alphabetical order), all empty for an attachment that does not come from a notice (see [What the
+attachment carried under that exact key, case included, `""` when it carried none), `hasData(String)`, `getDataCount()` and `getDataKey(int)` (the
+keys, in ascending order of their characters, upper case before lower case), all empty for an attachment that does not come from a notice (see [What the
 strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)); in a backtest or a sweep they answer from the
 request's `attachContext`, and are empty without it (see [Notice data in a backtest or a sweep](#notice-data-in-a-backtest-or-a-sweep));
 and `getReason()`, never `null`: `""` on an attach and, on

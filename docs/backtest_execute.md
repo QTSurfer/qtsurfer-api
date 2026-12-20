@@ -26,8 +26,14 @@ vocabulary (`New`, `Started`, `Completed`, `Aborted`, `Failed`) in all three:
 | `GET .../execute/{jobId}` | `state.status` | nested: the response is a `BacktestJobResult`, `{state, results}`; a `202` with an empty body means it is not readable yet |
 | `GET .../executeSweep/{requestId}/{sweepId}` | `state.status` | the sweep also carries its own top-level `status`, but in a different vocabulary (`RUNNING`, `COMPLETED`, `PARTIAL`, `CANCELLED`); read `state` for the terms of the other two |
 
-A poller that serves all three can read `(resp.get("state") or resp)["status"]` (in Python): `state`
-when the response has one, the top level when it does not.
+A poller that serves all three reads the nested status when there is a `state` and the flat one when there is not (in Python):
+
+```python
+status = resp["state"]["status"] if "state" in resp else resp["status"]
+```
+
+Every `200` of `execute` and of `executeSweep` carries `state`, so the top-level `status` of a sweep is never the one
+read, whatever its vocabulary. A `202` has an empty body and neither: it means ask again, so test for it before this.
 
 ## Data sources
 
@@ -192,7 +198,7 @@ curl https://api.qtsurfer.net/v1/backtest/binance/ticker/prepare/$PREPARE_JOB_ID
 Runs the strategy identified by `strategyId` over the data from `prepareJobId`; instrument and
 date range are recovered from the prepare job, not sent again. Works unchanged for a
 dataset-backed prepare. Same `(prepareJobId, strategyId, storeSignals, equityCurve, baseConfig,
-params)` → same `jobId` (idempotent) while the platform computes it with the same engine; after an
+params, offset, attachDelay, attachContext)` → same `jobId` (idempotent) while the platform computes it with the same engine; after an
 engine upgrade it is a new job, computed again. Two different `params` vectors over one prepare are
 two different jobs, and `9` and `9.0` are the same one. An [`attachContext`](#notice-data-in-a-backtest), when you send
 one, is part of the job too, and a request without it has the `jobId` it always had.
@@ -224,8 +230,10 @@ sets a non-default `feeLeg`, is rejected with `400` instead of silently collapse
 it to run at the platform defaults (`initialFunding: 100`, `feeRate: 0.001`). An
 [`emulator`](backtest_sweep.md#execution-emulator) in `baseConfig` chooses how the orders of the run
 are filled, the same object a sweep takes, and the result returns it with every default filled in.
-With `amm`, or `auto` on a DEX, the pool sets the fees: leave `feeRate`, `buyFeeRate` and
-`sellFeeRate` out (`400` otherwise).
+With `amm`, or `auto` on a DEX, the pool sets the fees: leave `feeRate`, `buyFeeRate`, `sellFeeRate` and `feeLeg` out.
+`feeRate` at its default and `feeLeg` as `RECEIVED` or `QUOTE` are accepted and have no effect, which is what lets the same
+`baseConfig` go to `execute` and to `executeSweep`; any `buyFeeRate` or `sellFeeRate`, any other `feeRate` and `feeLeg: BASE`
+are `400`.
 
 ```json
 "baseConfig": {"initialFunding": 1, "emulator": {"kind": "amm", "params": {"pool": "pumpCurve"}}}
@@ -307,8 +315,9 @@ reads it in `onAttach` through the accessors it reads a notice's `data` with: `g
 That is how a strategy that gates on what a provider says, such as `risk.score`, is tried over a capture: once with the
 score the provider would have sent, once with another, once without.
 
-- **The limits are those of a notice's `data`.** Up to 32 entries; each key lower case, starting with a letter and made of
-  letters, digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters; each value a string of 1 to 256
+- **The limits are those of a notice's `data`.** Up to 32 entries; each key starting with a letter and made of letters of
+  either case, digits and `_`, with parts separated by `.` (`risk.score`, `delaySec`), up to 64 characters, kept in the case
+  it was sent in (two keys that differ only in case, such as `delaySec` and `delaysec`, are `400`); each value a string of 1 to 256
   characters with no control characters. A number is sent as text (`"72"`), and a value that is not a string is `400`. So
   is a map outside any other limit: the message says what is wrong, and nothing is created.
 - **`{}` and `null` are the same as leaving it out.** The strategy reads no data, the `jobId` is the one the request would
@@ -344,7 +353,7 @@ A [sweep](backtest_sweep.md#notice-data-in-a-sweep) takes the same field.
 | `params` | object | optional, at most 64 entries. Flat map of strategy property name → scalar (number, string or boolean). Keys are the `name` declared on `@StrategyProperty` (not necessarily the Java field it annotates) — `GET`/`POST /strategy` returns `declaredProperties` for the valid names. An unknown key fails the job rather than silently running at defaults. Omit a key to leave it at its default; `null` is not a value. Arrays are rejected — a list is a sweep axis, this endpoint runs exactly one vector. `strategyId`, `storeSignals`, `equityCurve`, `backtestEnabled`, `backtestFakeExecution` are reserved (they configure the job, not the strategy) |
 | `offset` | string | optional — attach late: a duration after the first data point (`10m`, `1h30m`) or an ISO-8601 date-time. See [attaching late](#attaching-late-as-live-does) |
 | `attachDelay` | string | optional, default `0s` — a duration from the notice to the first data point; adds to `offset` |
-| `attachContext` | object | optional — text the strategy reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, lower-case keys such as `risk.score` (at most 64 characters), string values of 1 to 256 characters. `{}` or `null` is the same as leaving it out. See [notice data in a backtest](#notice-data-in-a-backtest) |
+| `attachContext` | object | optional — text the strategy reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, keys such as `risk.score` or `delaySec` (at most 64 characters, case kept as sent), string values of 1 to 256 characters. `{}` or `null` is the same as leaving it out. See [notice data in a backtest](#notice-data-in-a-backtest) |
 
 ### Example
 
@@ -420,7 +429,7 @@ curl https://api.qtsurfer.net/v1/backtest/binance/ticker/execute/$EXECUTE_JOB_ID
 {
   "state": {"status": "Completed", "completed": 85058},
   "results": {
-    "pnlTotal": 42.75, "pnlTotalPercent": 2.25, "totalTrades": 156, "winRate": 0.5833,
+    "pnlTotal": 42.75, "pnlTotalPercent": 42.75, "totalTrades": 156, "winRate": 0.5833,
     "sharpeRatio": 1.245, "sortinoRatio": 1.872, "cagr": 0.1534,
     "maxDrawdown": 12.50, "maxDrawdownPercent": 8.75,
     "grossProfit": 118.25, "grossLoss": 75.50, "averageWin": 1.2995, "averageLoss": 1.1615,
@@ -429,11 +438,12 @@ curl https://api.qtsurfer.net/v1/backtest/binance/ticker/execute/$EXECUTE_JOB_ID
     "equityCurve": {
       "points": [
         {"timestamp": 1700000000000, "equity": 100.0},
-        {"timestamp": 1700000060000, "equity": 110.5},
-        {"timestamp": 1700000120000, "equity": 90.25}
+        {"timestamp": 1700000060000, "equity": 142.86},
+        {"timestamp": 1700000120000, "equity": 130.36},
+        {"timestamp": 1700000180000, "equity": 142.75}
       ],
       "meta": {
-        "inputPointCount": 3, "outputPointCount": 3,
+        "inputPointCount": 4, "outputPointCount": 4,
         "resampled": false, "differential": false, "outMode": "ARRAY"
       }
     }
@@ -454,7 +464,7 @@ request next to them. A field that does not apply is left out; none is ever `nul
 | `apiVersion` | the version of the API that accepted the request |
 | `contractVersion` | the version of this contract that the API implemented when it accepted the request |
 | `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the run traded on. Always there: `{"kind": "classic"}` when the request named none, which is the default execution. The top-level `emulator` is the same object and is absent when the request named none |
-| `economy` | the funding and fees the run used, every default filled in: `funding`, `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
+| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
 | `firstDataAt` | the instant of the first data point the strategy was given, epoch milliseconds like `attachedAt`. With a [late attach](#attaching-late-as-live-does) it is the first point at or after the cut. Absent while the run has read no data |
 | `configHash` | a fingerprint of the configuration: `sha256:` and 64 lower case hexadecimal digits |
 

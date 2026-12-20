@@ -61,7 +61,7 @@ A field with no data is left out of the entry, never sent as `null`: read an abs
 
 ```bash
 curl https://api.qtsurfer.net/v1/exchange/binance/spot/instruments \
-  -H "Authorization: Bearer $QTSURFER_JWT"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 The response's `_links` provide `self`, `spot`, and `futures` discovery links. An exchange `GET /exchanges`
@@ -75,7 +75,7 @@ For a `dex` exchange the instruments are its pools, and this is where to find th
 
 ```bash
 curl https://api.qtsurfer.net/v1/exchange/robinhood/uniswap-v3/instruments \
-  -H "Authorization: Bearer $QTSURFER_JWT"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 ```json
@@ -154,7 +154,7 @@ the same segment on demand. The response is respectively `application/vnd.qtsurf
 # the hour has to be a recent one
 curl --fail --remote-name \
   "https://api.qtsurfer.net/v1/exchange/binance/tickers/BTC/USDT?hour=2026-10-15T10&format=parquet" \
-  -H "Authorization: Bearer $QTSURFER_JWT"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 Use a kline segment when bar-level data is enough; tickers can be much larger. Download consumers

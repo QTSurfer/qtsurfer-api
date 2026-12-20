@@ -224,7 +224,7 @@ case below).
 | `status` | `uploading` (file `PUT`, not finalized yet) → `ingesting` (finalize called, the file is being parsed and validated) → `ready` (`version` carries the result) \| `failed` (e.g. bad CSV contract, a [timestamp](#the-timestamp-column) in none of the accepted forms, mixed timestamp units, a `.zip` with no file inside or more than one) |
 | `jobId` | the ingest job id, while `status` is `ingesting` |
 | `error` | human-readable reason, present when `status` is `failed`. Durably recorded alongside the failure — stays available however long after the fact you poll |
-| `version` | a [`DatasetVersion`](#datasetversion--one-successfully-ingested-upload), present when `status` is `ready` or `failed` |
+| `version` | a [`DatasetVersion`](#datasetversion--one-successfully-ingested-upload), always present when `status` is `ready`. On `failed` it holds only `datasetId` and `id`, the id of the failed attempt: no `bytes`, `rows`, `cadence`, `timestampUnit`, `gaps`, `largestGapSteps` or `dataUrl`, since nothing was stored; and a `failed` answer can come without a `version`, so read `error` instead |
 
 #### `DatasetVersion` — one successfully ingested upload
 
@@ -302,10 +302,12 @@ A `dex` import has two data shapes:
 | `cadence` | string | optional, the same labels as a preparation (`1s` to `1q`; any other value is `400`); one your plan does not include is `402`. For `dex`: candles at that width on a network that supports it; omitted/blank = the plan's default, or native per-trade cadence on a plan that includes the native rate (see below). For `cex`: see [Importing an exchange's history](#importing-an-exchanges-history) |
 | `type` | string | required, `"dex"` \| `"cex"` |
 | `dex.network` | string | required, one of `ethereum` \| `robinhood` \| `solana`. `solana` has candles only (see below) |
-| `dex.id` | string | required only for the per-trade import (no `cadence`, on a plan that includes the native rate); ignored when candles are built. Which on-chain DEX protocol `dex.contract` implements, for example `"uniswap"` |
-| `dex.version` | string | required only for the per-trade import (no `cadence`, on a plan that includes the native rate); ignored when candles are built. `"v2"` \| `"v3"` |
+| `dex.id` | string | required for the per-trade import, which is what an import is when no candles are built (no `cadence` on a plan that includes the native rate, or a `cadence` on a network that has no candle source, where it is ignored): without it the request is `400`. Ignored when candles are built. Which on-chain DEX protocol `dex.contract` implements, for example `"uniswap"` |
+| `dex.version` | string | required for the per-trade import, as for `dex.id`: without it the request is `400`. Ignored when candles are built. `"v2"` \| `"v3"` |
 | `dex.contract` | string | required, the pool (v3) or pair (v2) contract address |
 | `dex.factory` | string | optional — omit to auto-discover on-chain from `contract`; supply only if you already know it or the pool/pair belongs to a non-canonical factory. Either way the pool/pair is validated against whichever factory is used before anything is fetched. Ignored if a candle `cadence` actually resolves (see below) |
+| `collectionId` | string or `null` | optional, the [collection](#collections) to create the dataset in; `null`, or left out, is the root. `404` if it is not one of yours |
+| `meta` | object | optional, a note of your own kept on the dataset: a flat map of text to text, in the `pool.*` and `user.*` namespaces only, see [`meta`](#meta--how-a-dataset-came-to-be) for the keys, the limits and what is returned |
 
 **On-chain cadence is native, not resampled.** A plain `dex` import (no `cadence`) on a plan that
 includes the native rate of a source keeps the source's own per-trade event cadence — each swap at the timestamp it happened,
@@ -400,8 +402,7 @@ Errors: `400` invalid request, `instrument` isn't a plain spot pair, `from >= to
 present but not one of its supported values, a candle import whose `from` is earlier than the
 candle history an import can read, the range exceeds your tier's import ceiling, the
 range's rough size estimate exceeds your tier's row limit, `dex.network`/`dex.id` not one of their
-supported values, `dex.contract`/`dex.factory` fail basic shape validation, or (when `cadence` is
-omitted on a plan that includes the native rate) `dex.id`/`dex.version` missing (whether the pool/pair actually resolves, and for a candle
+supported values, `dex.contract`/`dex.factory` fail basic shape validation, a `meta` outside its limits, or `dex.id`/`dex.version` missing from a per-trade import (a native import: `cadence` omitted on a plan that includes the native rate, or sent for a network that has no candle source, where it is ignored) (whether the pool/pair actually resolves, and for a candle
 `cadence` whether that combination is servable on the requested network, is checked later,
 asynchronously — see `failed` below) · `402` `cadence` is not one of your plan's, or per-trade data your
 plan does not include · `409` dataset name already taken · `429` your tier's dataset
@@ -477,7 +478,7 @@ anything is even staged; once fetched, it re-enters the exact same ingest chain 
 | `status` | `fetching` (reading from the source, nothing staged yet — the one status only an import ever reports) → `ingesting` (fetched, staged, being parsed and validated) → `ready` (`version` carries the result) \| `failed` |
 | `jobId` | the fetch/ingest job id, while `status` is `fetching` or `ingesting` |
 | `error` | human-readable reason, present when `status` is `failed` — an unresolvable pool/pair, no data in the requested range, a range older than the source retains, a `cex` `cadence` finer than the range holds (the message names the finest one), the fetch exceeding your tier's time ceiling, or any of the ingest-side reasons `DatasetUploadState.error` can carry, once fetching hands off to that same chain. Durably recorded, same as on the upload path |
-| `version` | a [`DatasetVersion`](#datasetversion--one-successfully-ingested-upload), present when `status` is `ready` or `failed` |
+| `version` | as on [an upload](#response--datasetuploadstate): always present when `status` is `ready`; on `failed` it holds only `datasetId` and `id`, and a `failed` answer can come without a `version`, so read `error` instead |
 
 ```bash
 curl https://api.qtsurfer.net/v1/datasets/$DATASET_ID/imports/$IMPORT_ID \

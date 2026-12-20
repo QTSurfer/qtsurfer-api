@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.101
+  version: 0.128.102
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1492,9 +1492,11 @@ paths:
         question than a leaderboard: not "which parameters won", but "does re-optimizing this
         periodically actually work". Omit the block and nothing changes, including the response.
 
-        The cost is the reason it is opt-in rather than always on: F folds × N vectors, so a
-        4-fold run over a 500-point grid is 2004 backtests where the plain sweep is 500. The
-        request is rejected when `folds × totalRuns` exceeds the server's sweep budget.
+        The cost is the reason it is opt-in rather than always on: F folds × (N vectors + 1), the
+        grid on each fold's window plus one more run, its winner on the window after it. So a
+        4-fold run over a 500-point grid is 4 × 501 = 2004 backtests where the plain sweep is 500.
+        The request is rejected when `folds × grid size` exceeds the platform's ceiling on the runs
+        of one sweep.
 
         Supplying `offsets` runs the same grid at several late attaches in one sweep, and ranks each
         parameter vector by how it did at its worst offset. It costs the grid times the number of
@@ -1891,9 +1893,10 @@ paths:
       operationId: getSweepRunEquityCurve
       summary: Get one sweep trial's equity curve
       description: |
-        The resource a leaderboard row's `equityCurve.url` points at — only reachable when that
-        trial's curve was actually selected (`equityCurve.mode: topN` or `topPct` on the sweep
-        submission, and this trial ranked among the winners). Returns the exact same
+        The resource a leaderboard row's `equityCurve.url` points at — only reachable when the sweep
+        retained curves (`equityCurve.mode: topN` or `topPct` on the submission) and this trial
+        completed with trades. A sweep with `mode: auto`, the default, or `none` retains none, and
+        this answers `404` for every one of its trials. Returns the exact same
         `{points|timestamps+equities, meta}` shape a plain backtest's inline `equityCurve` carries.
 
         Query params reshape the response the same way a plain backtest's `equityCurve` options do.
@@ -2613,7 +2616,7 @@ paths:
                       message: Indicator requires bar data but is on the ticker path
                       provenance: execute
                   pnlTotal: 42.75
-                  pnlTotalPercent: 2.25
+                  pnlTotalPercent: 42.75
                   totalTrades: 156
                   winRate: 0.5833
                   sharpeRatio: 1.245
@@ -2626,12 +2629,14 @@ paths:
                       - timestamp: 1700000000000
                         equity: 100.0
                       - timestamp: 1700000060000
-                        equity: 110.5
+                        equity: 142.86
                       - timestamp: 1700000120000
-                        equity: 90.25
+                        equity: 130.36
+                      - timestamp: 1700000180000
+                        equity: 142.75
                     meta:
-                      inputPointCount: 3
-                      outputPointCount: 3
+                      inputPointCount: 4
+                      outputPointCount: 4
                       resampled: false
                       differential: false
                       outMode: ARRAY
@@ -3635,8 +3640,9 @@ paths:
             history candles reach back; the requested range exceeds your tier's import
             range ceiling; the requested range's rough size estimate exceeds your tier's row limit;
             `collectionId` is not a text; `dex.network`/`dex.id` not one of their supported values; `dex.contract`/`dex.factory`
-            fail basic shape validation; or, when `cadence` is omitted, `dex.id`/`dex.version`
-            missing. Whether the pool/pair actually exists and resolves — and, for a candle
+            fail basic shape validation; or `dex.id`/`dex.version` missing from a per-trade import
+            (`cadence` omitted on a plan that includes the native rate, or sent for a network that has
+            no candle source, where it is ignored). Whether the pool/pair actually exists and resolves — and, for a candle
             `cadence`, whether that combination is actually servable on the requested `network` —
             is checked later, asynchronously — see the `failed` status on the poll endpoint below.
 
@@ -5124,7 +5130,7 @@ paths:
         shortly afterwards and the old URL answers `404` from then on. Use it when the URL may have leaked.
         Owner only, and only for a run that is running and was started with `stream: true` (the URL cannot be added
         to a run later, and a revoked one cannot be brought back). The plan is checked again: a plan that may not
-        broadcast gets `429`.
+        broadcast gets `402`.
 
         See the "Live execution" guide, "A plain WebSocket stream of a run".
       parameters:
@@ -5790,9 +5796,9 @@ paths:
         the life of the run, so unlike signals it has no moving window.
 
         It is one series of running equity: the value after every closed trade and, periodically
-        while positions are open, the value marked to market. Where the run was
-        restarted with positions open, those positions are not carried over, so the curve has no
-        value there: that moment is listed in `gaps` and is not a point of the curve.
+        while positions are open, the value marked to market. Where positions open at a restart
+        or a promotion were lost, the curve has no value there: that moment is listed in `gaps`
+        and is not a point of the curve.
 
         A run has one account per quote currency and accounts are never summed. `currency` chooses
         the account; it may be left out only when the run has a single account, or none yet (an
@@ -8669,6 +8675,7 @@ components:
           format: double
           exclusiveMinimum: 0
           default: 100
+          description: The funds the run starts with, in the quote currency of the instrument it trades.
         feeRate:
           type: number
           format: double
@@ -8706,8 +8713,9 @@ components:
         - `classic`: the default execution with a choice of fee model and slippage.
         - `amm`: orders are priced against a DEX pool, so their size moves the price they get. The
           pool's own fees apply and are charged in the quote asset: leave `feeRate`, `buyFeeRate`,
-          `sellFeeRate` and `feeLeg` out (a rate other than the default, or `feeLeg: BASE`, is `400`;
-          the default values are accepted and have no effect).
+          `sellFeeRate` and `feeLeg` out (`feeRate` at its default and `feeLeg` as `RECEIVED` or
+          `QUOTE` are accepted and have no effect; any `buyFeeRate` or `sellFeeRate`, any other
+          `feeRate` and `feeLeg: BASE` are `400`).
         - `auto`: picks one from the kind of venue. `venue: cex` is `classic`; `venue: dex` with a
           `protocol` is `amm` for that pool, and the rules of `amm` apply.
 
@@ -8841,7 +8849,11 @@ components:
         funding:
           type: number
           format: double
-          description: The funds the run started with.
+          description: >-
+            The funds the run started with, in the quote currency of the instrument it traded: a
+            funding of `100` is 100 units of that currency (USDT on `BTC/USDT`, SOL on a pool quoted
+            in SOL), so the same number is a different amount on a pair quoted in another currency.
+            For a paper account, its own quote currency.
         buyFee:
           type: number
           format: double
@@ -9017,8 +9029,10 @@ components:
         of the `StrategyContext` it is given in Java, and `$context` in QTScript. Without it they
         answer `""`, `false` and `0`, as they did before this field existed.
 
-        Up to 32 entries. Each key is lower case, starts with a letter and is made of letters,
-        digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters. Each value
+        Up to 32 entries. Each key starts with a letter and is made of letters of either case,
+        digits and `_`, with parts separated by `.` (`risk.score`, `delaySec`), up to 64
+        characters. A key keeps the case it was sent in, and the strategy finds it by that exact
+        text; two keys that differ only in case (`delaySec` and `delaysec`) are `400`. Each value
         is a string of 1 to 256 characters with no control characters, so a number is sent as text
         (`"72"`), and what it means is for the strategy to parse. Anything else is `400`, and the
         message says which limit it broke. They are the limits of a notice's `data`.
@@ -9103,10 +9117,11 @@ components:
               enum: [auto, topN, topPct, none]
               default: auto
               description: >-
-                Which trials keep their per-point equity curve. `auto` retains curves only
-                while the accumulated size stays within server limits; `topN`/`topPct`
-                retain curves for the best-ranked trials explicitly; `none` retains no
-                curves.
+                Which trials keep their per-point equity curve. `topN` and `topPct` retain the
+                curves of the trials you ask for. `auto`, the default, retains none, exactly as
+                `none` does: a sweep submitted without `equityCurve`, or with `mode: auto`, has no
+                `equityCurve` on any row and `GET .../runs/{runIx}/equityCurve` answers `404` for
+                every trial. To have curves, ask for `topN` or `topPct`.
             n:
               type: integer
               minimum: 1
@@ -10412,8 +10427,8 @@ components:
             totalPnlPct: 3.1
             aborted: false
             byDataset:
-              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 58, entered: true, pnlPct: 1.9, pnl: 190.0, aborted: false}
-              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 41, entered: true, pnlPct: 1.2, pnl: 120.0, aborted: false}
+              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 58, entered: true, pnlPct: 1.9, pnl: 1.9, aborted: false}
+              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 41, entered: true, pnlPct: 1.2, pnl: 1.2, aborted: false}
           - rank: 2
             gridIx: 12
             params: {rsiPeriod: 13, useTrendFilter: true}
@@ -10425,8 +10440,8 @@ components:
             totalPnlPct: 1.8
             aborted: false
             byDataset:
-              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 64, entered: true, pnlPct: 3.0, pnl: 300.0, aborted: false}
-              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 37, entered: true, pnlPct: -1.2, pnl: -120.0, aborted: false}
+              - {datasetId: ds_3f9a1c2e7b0d4a5f, trades: 64, entered: true, pnlPct: 3.0, pnl: 3.0, aborted: false}
+              - {datasetId: ds_8e2b4f19c6a03d7e, trades: 37, entered: true, pnlPct: -1.2, pnl: -1.2, aborted: false}
     AcceptedJob:
       type: object
       description: |
@@ -11543,7 +11558,7 @@ components:
         version:
           allOf:
             - $ref: '#/components/schemas/DatasetVersion'
-          description: Present when `status` is `ready` or `failed`.
+          description: 'Always present when `status` is `ready`. On `failed` it holds only `datasetId` and `id`, and a `failed` answer can come without it: read `error`.'
     DatasetImportRequest:
       type: object
       description: |
@@ -11794,7 +11809,7 @@ components:
         version:
           allOf:
             - $ref: '#/components/schemas/DatasetVersion'
-          description: Present when `status` is `ready` or `failed`.
+          description: 'Always present when `status` is `ready`. On `failed` it holds only `datasetId` and `id`, and a `failed` answer can come without it: read `error`.'
     KeyScopes:
       type: object
       description: |
@@ -12117,7 +12132,7 @@ components:
             on to others, can open as a plain WebSocket to receive this run's signals as they are produced, one JSON
             text frame per signal, with none of the live-execution protocol around it. The URL comes back as
             `streamUrl` in the response to this call. Available from the `sandbox` stage on, on the plans that may
-            broadcast; any other plan gets `429`. It can be asked for **only when the run is started** (not added
+            broadcast; any other plan gets `402`. It can be asked for **only when the run is started** (not added
             later), and it also turns `relay` on. See the "Live execution" guide, "A plain WebSocket stream of a run".
         storeSignals:
           type: boolean
@@ -12166,9 +12181,11 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Paper trading for this run: the same economics as a backtest's `baseConfig` (same fields,
-        defaults and limits), plus `output` and `accounts`. An empty object takes every default.
-        `emulator` takes the same object as a sweep's `baseConfig`.
+        Paper trading for this run: the fields of a backtest's `baseConfig`, meaning the same, plus
+        `output` and `accounts`. An empty object takes every default. A few defaults and limits are
+        a paper run's own, and each field says which: the upper bound of `initialFunding`, the
+        default of `percentAmountToLock`, which depends on `accounts`, and what an omitted
+        `emulator` does. `emulator` takes the same object as a sweep's `baseConfig`.
         By default each quote currency the run trades gets its own simulated account, opened with
         `initialFunding` in that currency; with `accounts: instrument` each instrument gets one
         instead. Accounts are never added together. As returned on a run, the block is
@@ -12258,8 +12275,9 @@ components:
 
             An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) charges its fees in
             the quote asset and brings its own: leave `feeRate`, `buyFeeRate`, `sellFeeRate` and
-            `feeLeg` out (the default values are accepted and have no effect; any other rate, or
-            `feeLeg: BASE`, is `400`). As returned on the run, a named emulator has every default
+            `feeLeg` out (`feeRate` at its default and `feeLeg` as `RECEIVED` or `QUOTE` are accepted
+            and have no effect; any `buyFeeRate` or `sellFeeRate`, any other `feeRate` and
+            `feeLeg: BASE` are `400`). As returned on the run, a named emulator has every default
             filled in, `auto` with a `venue` as the kind it picked, and `feeLeg` is `QUOTE` for a
             pool.
 
@@ -12322,7 +12340,7 @@ components:
         stage:
           type: string
           enum: [SANDBOX, LIVE]
-          description: 'A new run starts `SANDBOX`, a trial of `sandboxMinutes` minutes at least, and never more than 24 hours, in which it is compared against a second execution and checked for resource use and stability. A run that passes moves to `LIVE` automatically when the trial is over. A run of a strategy that an earlier run of yours already took through the trial starts `LIVE`, unless you started it with `sandbox: true`.'
+          description: 'A new run starts `SANDBOX`, a trial of `sandboxMinutes` minutes at least, and never more than 24 hours, in which it is compared against a second execution and checked for resource use and stability. A run that passes moves to `LIVE` automatically when the trial is over. A run of a strategy that an earlier run of yours already took through the trial starts `LIVE`, unless you started it with `sandbox: true`. In upper case here: the `stage` of a signal (`LiveSignal`) names the same two stages in lower case, `sandbox` and `live`.'
         state:
           type: string
           description: 'The run''s health right now: `STARTING` (the platform has not reported on it yet), `WAITING` (running with no market-data source attached: it holds no place on the platform until you attach one), `RUNNING`, `LAGGING` (behind the market data, usually while catching up; clears by itself), `HUNG` (stuck inside one strategy call for longer than allowed; clears when it returns), `DEGRADED` (its independent executions produced different signals), `FAILED` (refused, could not start or failed while running; `reason` says why) or `STOPPED`. `LAGGING`, `HUNG` and `DEGRADED` come and go on a running run. The set may grow: read an unknown value as a running run with something to look at. See the Live execution guide.'
@@ -12540,7 +12558,7 @@ components:
         stage:
           type: string
           enum: [SANDBOX, LIVE]
-          description: 'A new run starts `SANDBOX`, a trial of `sandboxMinutes` minutes at least, and never more than 24 hours, in which it is compared against a second execution and checked for resource use and stability. A run that passes moves to `LIVE` automatically when the trial is over. A run of a strategy that an earlier run of yours already took through the trial starts `LIVE`, unless you started it with `sandbox: true`.'
+          description: 'A new run starts `SANDBOX`, a trial of `sandboxMinutes` minutes at least, and never more than 24 hours, in which it is compared against a second execution and checked for resource use and stability. A run that passes moves to `LIVE` automatically when the trial is over. A run of a strategy that an earlier run of yours already took through the trial starts `LIVE`, unless you started it with `sandbox: true`. In upper case here: the `stage` of a signal (`LiveSignal`) names the same two stages in lower case, `sandbox` and `live`.'
         state:
           type: string
           description: 'The run''s health right now: `STARTING` (the platform has not reported on it yet), `WAITING` (running with no market-data source attached: it holds no place on the platform until you attach one), `RUNNING`, `LAGGING` (behind the market data, usually while catching up; clears by itself), `HUNG` (stuck inside one strategy call for longer than allowed; clears when it returns), `DEGRADED` (its independent executions produced different signals), `FAILED` (refused, could not start or failed while running; `reason` says why) or `STOPPED`. `LAGGING`, `HUNG` and `DEGRADED` come and go on a running run. The set may grow: read an unknown value as a running run with something to look at. See the Live execution guide.'
@@ -12907,7 +12925,7 @@ components:
           description: Closed trades.
         gaps:
           type: integer
-          description: Times open positions were lost because the run was restarted with them open.
+          description: Times open positions were lost because the run was restarted, or promoted from the sandbox to `live`, with them open.
         openPositions:
           type: array
           items:
@@ -13175,7 +13193,7 @@ components:
               type: array
               description: >-
                 Market times (epoch ms, oldest first) at which open positions were lost because the
-                run was restarted with them open. A gap is not a point of the curve and is not
+                run was restarted or promoted with them open. A gap is not a point of the curve and is not
                 counted in `meta`.
               items:
                 type: integer
@@ -13978,9 +13996,10 @@ components:
             maxLength: 256
           maxProperties: 32
           description: >-
-            Anything else you want subscribers to read with the notice, as text: up to 32 entries, each key lower case
-            (letters, digits, `_`, parts separated by `.`, up to 64 characters) and each value 1 to 256 characters with no
-            control characters. It is shown with the delivery, and the strategy of the run the notice feeds reads it in
+            Anything else you want subscribers to read with the notice, as text: up to 32 entries, each key starting
+            with a letter (letters of either case, digits, `_`, parts separated by `.`, up to 64 characters; the case is
+            kept as sent, and two keys that differ only in case are `400`) and each value 1 to 256 characters with no
+            control characters. The rules are those of a backtest's `attachContext`. It is shown with the delivery, and the strategy of the run the notice feeds reads it in
             `onAttach` (see the Signals guide).
     SignalNoticeAccepted:
       type: object
