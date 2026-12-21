@@ -739,6 +739,27 @@ is larger than the one you hold. A run that is not yours, or does not exist, ans
 someone made public is found through `GET /live/public`, not here. To learn when to read it again, without
 reading on a timer, see [Knowing when a run changes](#knowing-when-a-run-changes-the-runrunid-channel).
 
+### What feeds a run: `feed`
+
+`GET /live/{runId}` and `GET /strategy/{strategyId}/live` carry `feed`, which says whether the run has
+anything to read and which of your [signal channel](signals.md) subscriptions deliver sources to it:
+
+```json
+"feed": {
+  "fed": true,
+  "subscriptions": [
+    {"subscriptionId": "7Qw2eRt5yUi8oPa1sDf4Gh", "channelId": "1Zx9cVb3nMq6wEr8tYu2Io", "channelName": "alpha", "maxRuns": 3, "runsFed": 1, "slotsLeft": 2}
+  ]
+}
+```
+
+`fed` is `true` when a subscription feeds the run or it has a source of its own. `subscriptions` lists your
+active subscriptions that feed it, the oldest first, each with the runs it can feed at once (`maxRuns`), the
+runs it feeds now, this one included (`runsFed`), and the ones it can still take (`slotsLeft`). A run that
+waits for a source (`state: WAITING`) and that nothing feeds also carries a `warning`: it will go on waiting
+until a subscription delivers to it or a source is attached. `feed` is absent when it cannot be read at that
+moment, which does not change the run.
+
 ## Visibility
 
 A run is `private` by default — only you can read its state or receive its signals. Setting

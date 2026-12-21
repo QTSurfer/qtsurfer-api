@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.102
+  version: 0.128.103
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -118,6 +118,45 @@ paths:
                     href: "/v1/account/usage"
       security:
         - bearerAuth: []
+      tags:
+        - Account
+  '/plans':
+    get:
+      operationId: listPlans
+      summary: List the plans and their limits
+      description: |
+        Every plan of the platform with its limits, from the smallest to the largest, so a client can
+        say what a change of plan would give before making it. No credential is needed. Your own
+        plan's limits are in `GET /account`. The answer may be cached for a minute (`Cache-Control`)
+        and carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing changed.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of an earlier answer; the answer is `304` while nothing changed.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The plans
+          headers:
+            ETag:
+              description: A tag of this answer, to send back in `If-None-Match`.
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanList'
+        '304':
+          description: Nothing changed since the answer whose `ETag` was sent in `If-None-Match`. No body.
+          headers:
+            ETag:
+              schema:
+                type: string
       tags:
         - Account
   '/account/usage':
@@ -1597,6 +1636,84 @@ paths:
         - bearerAuth: []
       tags:
         - Backtesting
+  '/backtest/{exchangeId}/{type}/executeSweep/{requestId}/validate':
+    post:
+      operationId: validateSweep
+      summary: Check a parameter sweep without running it
+      description: |
+        Takes the body `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}` takes, checks it
+        the same way and says what the sweep would be, without starting anything: nothing is queued
+        and nothing counts against your plan. A body the sweep would refuse is refused here with the
+        same status and message.
+
+        Unlike the sweep, which stops at the first offset outside the data the prepare covers, the
+        answer lists every such offset with the reason, so all of them can be moved in one go; the
+        rest of the answer describes the sweep as if they were inside. A `200` does not promise the
+        sweep will be accepted: capacity and the runs you already have running are counted only
+        when it is submitted.
+      parameters:
+        - name: exchangeId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: binance
+        - name: type
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/DataSourceType'
+        - name: requestId
+          in: path
+          required: true
+          description: Job ID returned by `POST /backtest/{exchangeId}/{type}/prepare`.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteSweepRequest'
+      responses:
+        '200':
+          description: What the sweep would run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepValidation'
+              example:
+                totalRuns: 6
+                gridSize: 3
+                shards: 1
+                offsets: ["10m", "20d"]
+                outOfRange:
+                  - offset: 20d
+                    reason: The strategy would attach at 2026-11-21T00:00:00Z, after the data ends at 2026-11-11T00:00:00Z.
+        '400':
+          description: The body would be refused by the sweep, with the same message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '402':
+          description: The strategy uses the pro indicators and your plan does not include them, as for the sweep.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanRequiredError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          description: Prepared request not found or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Backtesting
   '/backtest/{exchangeId}/{type}/executeSweep/{requestId}/{sweepId}':
     get:
       operationId: getSweepResult
@@ -1719,7 +1836,7 @@ paths:
         '403':
           $ref: '#/components/responses/InsufficientScope'
         '404':
-          description: Sweep not found or expired.
+          description: Sweep not found or expired, or submitted by another account.
           content:
             application/json:
               schema:
@@ -1733,6 +1850,10 @@ paths:
       summary: Cancel a running parameter sweep
       description: |
         Requests cancellation between parameter vectors. Completed rows remain readable.
+
+        Only a running sweep is cancelled. A sweep that has already ended is left as it ended: the
+        answer is `200` with its `status` (`COMPLETED`, `PARTIAL` or `CANCELLED`), so sending the
+        request twice, or after the sweep finished, changes nothing.
 
         Cancelling is a request, not a stop: the sweep reports `status: CANCELLED` (and
         `state.status: Aborted`) as soon as the request is accepted, while runs that were already
@@ -1766,7 +1887,9 @@ paths:
             type: string
       responses:
         '200':
-          description: Cancellation requested.
+          description: >-
+            Cancellation requested (`status: cancelling`), or the sweep had already ended and is left
+            as it was (`status` is how it ended).
           content:
             application/json:
               schema:
@@ -1775,13 +1898,13 @@ paths:
                 properties:
                   status:
                     type: string
-                    enum: [cancelling]
+                    enum: [cancelling, COMPLETED, PARTIAL, CANCELLED]
                   sweepId:
                     type: string
         '403':
           $ref: '#/components/responses/InsufficientScope'
         '404':
-          description: Sweep not found.
+          description: Sweep not found or expired, or submitted by another account.
           content:
             application/json:
               schema:
@@ -1879,7 +2002,7 @@ paths:
         '403':
           $ref: '#/components/responses/InsufficientScope'
         '404':
-          description: Sweep not found or expired.
+          description: Sweep not found or expired, or submitted by another account.
           content:
             application/json:
               schema:
@@ -1976,8 +2099,8 @@ paths:
           $ref: '#/components/responses/InsufficientScope'
         '404':
           description: >-
-            Sweep or `runIx` not found, or that trial's curve was never selected — indistinguishable
-            from a caller's perspective.
+            Sweep or `runIx` not found, the sweep submitted by another account, or that trial's curve
+            was never selected — indistinguishable from a caller's perspective.
           content:
             application/json:
               schema:
@@ -7619,9 +7742,20 @@ components:
             | `INVALID_VALUE` | `400` | A number, a date or a name of the request could not be read. |
             | `INVALID_BODY` | `400` | The request body is not JSON. |
             | `WRONG_FIELD_TYPE` | `400` | A field of the body has a value of the wrong type. |
+            | `MISSING_FIELD` | `400` | A field the request needs is missing. |
+            | `VALUE_OUT_OF_RANGE` | `400` | A field holds a value outside what it accepts: too large, too small, too long, too many entries. |
+            | `VALUE_NOT_ALLOWED` | `400` | A field holds a value it does not accept, or one that the rest of the request rules out. |
             | `INTERNAL_ERROR` | `500` | A failure on our side; quote the reference in `message` when you ask for help. |
           type: string
           example: OUTSIDE_WINDOW
+        field:
+          description: |
+            The field of the request body the error is about, as a path with its parts separated by
+            `.` (`strategyId`, `walkForward.folds`, `baseConfig.feeRate`, `attachContext.risk`). Present
+            only on a `400` that is about one field; it comes with a `reason`. The `message` says the
+            same in words, so a client that does not read `field` loses nothing.
+          type: string
+          example: strategyId
         retryable:
           description: |
             Whether sending the same request again can succeed. `true` for `408`, `425`, `429` and
@@ -7955,7 +8089,7 @@ components:
         page load. Live usage against these limits is a separate resource, `GET /account/usage`,
         deliberately: usage changes on every upload/execution and costs a query to compute, this
         one doesn't.
-      required: [userId, tier, scopes, maxExecute, maxRangeDays, maxSweepCartesian, maxImportRangeHours, maxCexImportRangeHours, maxConcurrentImports, maxDatasets, maxDatasetBytes, maxTotalStorageBytes, _links]
+      required: [userId, tier, scopes, maxExecute, maxRangeDays, maxSweepCartesian, maxImportRangeHours, maxCexImportRangeHours, maxConcurrentImports, maxDatasets, maxDatasetBytes, maxTotalStorageBytes, maxLiveRuns, maxDetachedRuns, sandboxMinMinutes, maxDexPools, liveInstrumentWildcard, _links]
       properties:
         userId:
           type: string
@@ -8047,8 +8181,102 @@ components:
             Maximum number of instruments one live run may read at once on your plan. Starting or
             attaching past it is refused, with a message that names the number. Absent when your
             plan sets no cap.
+        maxLiveRuns:
+          type: integer
+          description: >-
+            Maximum number of live runs your plan may have running at once, sandbox trials
+            included. Starting one past it is refused with `429` and `reason: PLAN_LIMIT`. `0` when
+            your plan does not include live runs.
+          example: 0
+        maxDetachedRuns:
+          type: integer
+          description: >-
+            Maximum number of live runs your plan may keep started with no source, waiting for one
+            (`POST /strategy/{strategyId}/live` without `sources`). `0` when your plan does not
+            include them.
+          example: 0
+        sandboxMinMinutes:
+          type: integer
+          description: >-
+            The shortest sandbox trial of your plan, in minutes: the trial a live run gets when its
+            start asks for none, and the least `sandboxMinutes` may ask for.
+          example: 240
+        maxDexPools:
+          type: integer
+          description: >-
+            Maximum number of decentralized exchange pools your live runs may read at once, across
+            all of them (a pool is one source of a run). `0` when your plan includes none.
+          example: 0
+        liveInstrumentWildcard:
+          type: boolean
+          description: >-
+            Whether a live run of your plan may list the instruments `["*"]`, every instrument of
+            its exchange. When it is `true` there is no `maxLiveInstrumentsPerRun`.
+          example: false
         _links:
           $ref: '#/components/schemas/AccountLinks'
+    Plan:
+      type: object
+      description: |
+        One plan of the platform and its limits. Each limit has the meaning of the field of the same
+        name of `Account`, which holds your own plan's: this one is what a subscriber to the plan
+        gets. A limit that is the largest whole number has no cap of the plan.
+      required: [id, maxExecute, maxRangeDays, maxSweepCartesian, maxImportRangeHours, maxCexImportRangeHours, maxConcurrentImports, maxDatasets, maxDatasetBytes, maxTotalStorageBytes, maxLiveRuns, maxDetachedRuns, sandboxMinMinutes, maxDexPools, liveInstrumentWildcard]
+      properties:
+        id:
+          type: string
+          description: The plan's id, as `Account.tier` names it.
+          example: free
+        maxExecute:
+          type: integer
+        maxRangeDays:
+          type: integer
+        maxSweepCartesian:
+          type: integer
+        maxImportRangeHours:
+          type: integer
+        maxCexImportRangeHours:
+          type: integer
+        maxConcurrentImports:
+          type: integer
+        maxCexHistoryDays:
+          type: integer
+        maxCexImportInstrumentsPerMonth:
+          type: integer
+        maxDatasets:
+          type: integer
+        maxCollections:
+          type: integer
+        listingDelaySeconds:
+          type: integer
+        maxDatasetBytes:
+          type: integer
+          format: int64
+        maxTotalStorageBytes:
+          type: integer
+          format: int64
+        maxLiveRuns:
+          type: integer
+        maxDetachedRuns:
+          type: integer
+        sandboxMinMinutes:
+          type: integer
+        maxDexPools:
+          type: integer
+        liveInstrumentWildcard:
+          type: boolean
+        maxLiveInstrumentsPerRun:
+          type: integer
+          description: Absent when `liveInstrumentWildcard` is `true`, which lifts the cap.
+    PlanList:
+      type: object
+      required: [plans]
+      properties:
+        plans:
+          type: array
+          description: Every plan, from the smallest to the largest.
+          items:
+            $ref: '#/components/schemas/Plan'
     AccountLinks:
       description: HAL `_links` for `GET /account`
       type: object
@@ -8878,6 +9106,14 @@ components:
           description: >-
             The share of the account each entry locks, in percent. `100` for a run that locks
             everything that is free, which is what a run does when its request sets none.
+        currency:
+          type: string
+          description: >-
+            The currency `funding` is counted in: the quote currency of the instrument the run
+            traded (`USDT` on `BTC/USDT` and on `BTC/USDT:USDT`). In a sweep group, present only when
+            every dataset's instrument has the same one. Absent when it cannot be told from the
+            instrument, and on a paper run, whose account has its own.
+          example: USDT
     PaperRunInfo:
       type: object
       description: |
@@ -9241,6 +9477,40 @@ components:
             What this sweep actually costs, `folds × (grid size + 1)` — the in-sample runs for every
             fold plus each fold's one out-of-sample run. Deliberately distinct from the top-level
             `totalRuns`, which stays the size of the grid that was submitted.
+    SweepValidation:
+      type: object
+      description: What a sweep would run, as `POST .../executeSweep/{requestId}/validate` answers.
+      required: [totalRuns, gridSize, shards, outOfRange]
+      properties:
+        totalRuns:
+          type: integer
+          description: The runs the sweep would make, the grid times its offsets.
+        gridSize:
+          type: integer
+          description: The parameter vectors of the grid.
+        shards:
+          type: integer
+          description: >-
+            The parts the sweep would be split into to run in parallel (the folds, for a
+            walk-forward sweep), as `progress.shardCount` of the sweep reports them.
+        offsets:
+          type: array
+          description: The sweep's offsets, smallest first. Present only when the body sends `offsets`.
+          items:
+            type: string
+        outOfRange:
+          type: array
+          description: >-
+            Every offset that leaves nothing to run, in the order of `offsets`, each with the
+            reason the sweep would give. Empty when there is none.
+          items:
+            type: object
+            required: [offset, reason]
+            properties:
+              offset:
+                type: string
+              reason:
+                type: string
     SweepProgress:
       type: object
       description: >-
@@ -9282,6 +9552,28 @@ components:
           description: >-
             Shards (or folds) that failed and will not be retried. Distinct from `aborted`: this
             counts whole units that never reported, not runs that ran badly.
+        completed:
+          type: integer
+          format: int64
+          description: >-
+            Runs that finished with a result (the same number as `done`). With `failed` and
+            `cancelled` it says how a sweep ended, run by run: on a finished sweep the three add up
+            to `total`; while it runs, or while a cancelled one still finishes the runs in flight,
+            they add up to less. Absent on a walk-forward sweep.
+        failed:
+          type: integer
+          format: int64
+          description: >-
+            Runs that will not give a result because they failed: those that aborted (`aborted`)
+            and those of a shard that failed. On a sweep that ended `PARTIAL` it is every run without
+            a result. Absent on a walk-forward sweep.
+        cancelled:
+          type: integer
+          format: int64
+          description: >-
+            Runs that did not run because the sweep was cancelled. `0` until a cancelled sweep has
+            finished the runs it had in flight (`pendingShards` is `0`), and on any sweep that was
+            not cancelled. Absent on a walk-forward sweep.
         retrying:
           type: integer
           description: >-
@@ -10328,7 +10620,7 @@ components:
             $ref: '#/components/schemas/SweepGroupDataset'
         progress:
           type: object
-          required: [datasetsDone, datasets, runsDone, runs]
+          required: [datasetsDone, datasets, runsDone, runsCompleted, runsFailed, runsCancelled, runs]
           description: How far the group is.
           properties:
             datasetsDone:
@@ -10344,6 +10636,24 @@ components:
               format: int64
               minimum: 0
               description: Runs finished across the sweeps of all datasets.
+            runsCompleted:
+              type: integer
+              format: int64
+              minimum: 0
+              description: >-
+                Runs with a result, across the datasets whose sweep has ended. With `runsFailed` and
+                `runsCancelled` it says how the group ended: once every dataset's sweep has ended the
+                three add up to `runs`; before, to less, as a dataset counts only once its sweep ends.
+            runsFailed:
+              type: integer
+              format: int64
+              minimum: 0
+              description: Runs without a result because they failed, across the datasets whose sweep has ended.
+            runsCancelled:
+              type: integer
+              format: int64
+              minimum: 0
+              description: Runs of the datasets whose sweep was cancelled; each counts all of its runs here.
             runs:
               type: integer
               format: int64
@@ -10413,6 +10723,9 @@ components:
           datasetsDone: 2
           datasets: 2
           runsDone: 88
+          runsCompleted: 86
+          runsFailed: 2
+          runsCancelled: 0
           runs: 88
         leaderboardSize: 44
         truncated: false
@@ -12470,6 +12783,8 @@ components:
               $ref: '#/components/schemas/WarmFrom'
             sandboxMinutes:
               $ref: '#/components/schemas/SandboxMinutes'
+            feed:
+              $ref: '#/components/schemas/LiveRunFeed'
             updatedAtMs:
               type: integer
               format: int64
@@ -12496,6 +12811,50 @@ components:
                 `stream: true`, is wanted running, has not had its stream revoked, and your plan still lets you
                 broadcast; absent otherwise (a plan that lets you broadcast again gets the same URL back). Rotate
                 it with `POST /live/{runId}/stream` if it leaks, revoke it with `DELETE /live/{runId}/stream`.
+            feed:
+              $ref: '#/components/schemas/LiveRunFeed'
+    LiveRunFeed:
+      type: object
+      description: |
+        What feeds the run: the signal channel subscriptions that deliver sources to it, and whether
+        anything does. Only `GET /live/{runId}` and `GET /strategy/{strategyId}/live` carry it; absent
+        when it cannot be read at that moment, which does not change the run.
+      required: [fed, subscriptions]
+      properties:
+        fed:
+          type: boolean
+          description: >-
+            Whether the run has something to read: a subscription that feeds it, or a source of its
+            own.
+        subscriptions:
+          type: array
+          description: >-
+            Your active subscriptions that feed this run, the oldest first. Empty when none does.
+          items:
+            type: object
+            required: [subscriptionId, channelId, channelName, maxRuns, runsFed, slotsLeft]
+            properties:
+              subscriptionId:
+                type: string
+              channelId:
+                type: string
+              channelName:
+                type: string
+              maxRuns:
+                type: integer
+                description: The runs the subscription can feed at once.
+              runsFed:
+                type: integer
+                description: The runs it feeds now, this one included.
+              slotsLeft:
+                type: integer
+                minimum: 0
+                description: The runs it can still take, `maxRuns` minus `runsFed`.
+        warning:
+          type: string
+          description: >-
+            Present only on a run that waits for a source (`state: WAITING`) and that nothing feeds:
+            it will go on waiting until a subscription delivers to it or a source is attached.
     LiveStreamUrl:
       type: object
       required: [streamUrl]

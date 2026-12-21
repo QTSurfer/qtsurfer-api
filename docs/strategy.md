@@ -147,7 +147,7 @@ read or compiled, and the message names the cap:
 |---|---|
 | `POST /strategy` — the source | 32 KiB |
 | `POST /backtest/user/{type}/executeSweepGroup` | 16 KiB |
-| `POST /backtest/{exchangeId}/{type}/execute`, `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}`, `POST /strategy/{strategyId}/live`, `POST /datasets/imports`, `POST /signals/channels/{channelId}/notices`, `POST /signals/hook/{hookKey}` | 8 KiB |
+| `POST /backtest/{exchangeId}/{type}/execute`, `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}`, `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}/validate`, `POST /strategy/{strategyId}/live`, `POST /datasets/imports`, `POST /signals/channels/{channelId}/notices`, `POST /signals/hook/{hookKey}` | 8 KiB |
 | `POST /backtest/{exchangeId}/{type}/prepare`, `PATCH /live/{runId}`, `PUT /live/{runId}/params`, `POST /live/{runId}/attachments`, `POST /collections`, `PATCH /collections/{collectionId}` | 4 KiB |
 | `POST /live/{runId}/commands`, `POST /signals/channels`, `PATCH /signals/channels/{channelId}` | 2 KiB |
 | `POST /datasets`, `PATCH /datasets/{datasetId}`, `POST /signals/channels/{channelId}/offers`, `POST /signals/subscriptions/{subscriptionId}/runs` | 1 KiB |

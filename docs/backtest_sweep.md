@@ -14,6 +14,7 @@ swept yet:
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `.../executeSweep/{requestId}` | Submit a sweep |
+| `POST` | `.../executeSweep/{requestId}/validate` | Check a sweep without running it — see [Checking a sweep before running it](#checking-a-sweep-before-running-it) |
 | `GET` | `.../executeSweep/{requestId}/{sweepId}` | Poll progress and the leaderboard |
 | `DELETE` | `.../executeSweep/{requestId}/{sweepId}` | Cancel a running sweep |
 | `GET` | `.../executeSweep/{requestId}/{sweepId}/sensitivity` | Marginals and heatmaps |
@@ -21,7 +22,7 @@ swept yet:
 
 To run one grid over several of your datasets at once and rank every parameter vector across all of them, see
 [Sweeping a collection of datasets](#sweeping-a-collection-of-datasets): it has its own three routes,
-`executeSweepGroup`, and each dataset in it is an ordinary sweep of the five above.
+`executeSweepGroup`, and each dataset in it is an ordinary sweep of the routes above.
 
 ## Submitting a sweep
 
@@ -205,6 +206,37 @@ not found or expired · `402` the strategy uses the pro indicators and your plan
 compiled, no longer works with the current version of the platform (a release removed something it calls): nothing is
 enqueued; register the strategy again and submit again · `429` sweep capacity or per-user concurrency limit reached.
 
+### Checking a sweep before running it
+
+`POST .../executeSweep/{requestId}/validate` takes the same body as the sweep and checks it the same
+way, without starting anything: nothing is queued and nothing counts against your plan. A body the sweep
+would refuse is refused here with the same status and message. Otherwise it answers what the sweep would
+run:
+
+```json
+{
+  "totalRuns": 6,
+  "gridSize": 3,
+  "shards": 1,
+  "offsets": ["10m", "20d"],
+  "outOfRange": [
+    {"offset": "20d", "reason": "The strategy would attach at 2026-11-21T00:00:00Z, after the data ends at 2026-11-11T00:00:00Z."}
+  ]
+}
+```
+
+| Field | Notes |
+|---|---|
+| `totalRuns` | the runs the sweep would make, the grid times its offsets |
+| `gridSize` | the parameter vectors of the grid |
+| `shards` | the parts it would be split into to run in parallel (the folds, for a walk-forward sweep), as `progress.shardCount` reports them |
+| `offsets` | the sweep's [offsets](#several-attach-offsets-in-one-sweep), smallest first; present only when the body sends `offsets` |
+| `outOfRange` | every offset that leaves nothing to run, with the reason the sweep would give; empty when there is none |
+
+The sweep itself stops at the first offset outside the data; this lists them all, so they can be moved in
+one go. A `200` does not promise the sweep will be accepted: capacity and the runs you already have
+running are counted only when it is submitted.
+
 ## Polling progress and the leaderboard
 
 `GET .../executeSweep/{requestId}/{sweepId}`
@@ -264,6 +296,7 @@ retrying, or not yet started.
 |---|---|
 | `done`, `total` | rows/units completed vs. total |
 | `aborted` | individual **runs** that executed and aborted (row-level) |
+| `completed`, `failed`, `cancelled` | how the sweep ended, run by run: runs with a result (the same as `done`), runs that failed (aborted, or in a shard that failed; on a `PARTIAL` sweep every run without a result), and runs that did not run because the sweep was cancelled (`0` until a cancelled sweep has drained). On a finished sweep they add up to `total`. Absent on a walk-forward sweep |
 | `shardCount`, `pendingShards` | total and still-pending shards. On a cancelled sweep, `pendingShards: 0` is what says the in-flight runs have finished — see [`CANCELLED` comes before the sweep has drained](#cancelled-comes-before-the-sweep-has-drained) |
 | `failedShards` | whole shards/folds that failed and will **not** be retried — distinct from `aborted`, which counts bad runs, not missing units |
 | `retrying` | units whose last attempt hit a transient error and are queued to retry — not a failure yet |
@@ -729,7 +762,14 @@ Requests cancellation between parameter vectors — already-completed rows remai
 {"status": "cancelling", "sweepId": "swp_95e47a7f0966ce11"}
 ```
 
-Errors: `404` sweep not found.
+Only a running sweep is cancelled. A sweep that has already ended is left as it ended, and the answer
+carries how it ended, so sending the request twice, or after the sweep finished, changes nothing:
+
+```json
+{"status": "COMPLETED", "sweepId": "swp_95e47a7f0966ce11"}
+```
+
+Errors: `404` sweep not found or expired, or submitted by another account.
 
 ### `CANCELLED` comes before the sweep has drained
 
@@ -919,7 +959,7 @@ which still orders each dataset's own sweep.
 | `status` | `RUNNING` \| `COMPLETED` \| `PARTIAL` \| `CANCELLED`, see [Status](#status-of-a-group) |
 | `rank` | the order the leaderboard is in: the `rank` asked for, or `winRate` |
 | `datasets` | the [frozen list](#the-frozen-list-of-datasets), each dataset with the `status` of its own sweep (`RUNNING`, `COMPLETED`, `PARTIAL` or `CANCELLED`) and, when that sweep did not complete, its `failReason` |
-| `progress` | `{datasetsDone, datasets, runsDone, runs}`: the datasets whose sweep has ended, however it ended, out of all of them, and the runs finished out of the runs of the whole group |
+| `progress` | `{datasetsDone, datasets, runsDone, runsCompleted, runsFailed, runsCancelled, runs}`: the datasets whose sweep has ended, however it ended, out of all of them, and the runs finished out of the runs of the whole group. `runsCompleted`, `runsFailed` and `runsCancelled` say how the runs of the datasets whose sweep has ended came out: with a result, failed, or not run because that dataset's sweep was cancelled (all of its runs). Once every dataset's sweep has ended they add up to `runs` |
 | `leaderboardSize` | the parameter vectors that have a result on at least one dataset, before the leaderboard is limited |
 | `truncated` | `true` when the leaderboard shows fewer vectors than `leaderboardSize`. It is limited as the ranked view of a sweep is; every row of a dataset is in that dataset's own sweep, with `order=natural` |
 | `leaderboard` | array of [vectors](#a-vector-across-the-datasets), in the order of `rank` |
@@ -1018,7 +1058,7 @@ until `status` is no longer `RUNNING` to read the leaderboard of the whole group
      "instrument": "SOL/USDC", "from": "2026-03-01T00:00:00Z", "to": "2026-03-07T00:00:00Z",
      "requestId": "c3VnT8xE...", "sweepId": "swp_a7d40e1b6c92f385", "status": "COMPLETED"}
   ],
-  "progress": {"datasetsDone": 3, "datasets": 3, "runsDone": 132, "runs": 132},
+  "progress": {"datasetsDone": 3, "datasets": 3, "runsDone": 132, "runsCompleted": 132, "runsFailed": 0, "runsCancelled": 0, "runs": 132},
   "runInfo": {
     "engineVersions": ["x.y.z"], "apiVersion": "x.y.z", "contractVersion": "x.y.z",
     "emulator": {"kind": "classic"},

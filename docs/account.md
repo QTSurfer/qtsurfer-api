@@ -36,6 +36,12 @@ curl https://api.qtsurfer.net/v1/account \
   "listingDelaySeconds": 3600,
   "maxDatasetBytes": 52428800,
   "maxTotalStorageBytes": 104857600,
+  "maxLiveRuns": 0,
+  "maxDetachedRuns": 0,
+  "sandboxMinMinutes": 240,
+  "maxDexPools": 0,
+  "liveInstrumentWildcard": false,
+  "maxLiveInstrumentsPerRun": 0,
   "_links": {
     "self": { "href": "/v1/account" },
     "usage": { "href": "/v1/account/usage" }
@@ -61,6 +67,33 @@ curl https://api.qtsurfer.net/v1/account \
 | `maxDatasetBytes` | maximum size, in bytes, of a single dataset version **as stored** (the `bytes` of its ready version: for a CSV upload, the converted file, not the file you upload). See [Size limits](datasets.md#size-limits) |
 | `maxLiveInstrumentsPerRun` | maximum number of instruments one live run may read at once on your plan. Starting or attaching past it is refused, with a message that names the number. Absent when your plan sets no cap |
 | `maxTotalStorageBytes` | maximum combined storage, in bytes, across every dataset, strategy-execution signal, and registered strategy on your account — see below |
+| `maxLiveRuns` | maximum number of [live runs](live.md) your plan may have running at once, sandbox trials included. Starting one past it is refused with `429`, `reason: PLAN_LIMIT`. `0` when your plan does not include live runs |
+| `maxDetachedRuns` | maximum number of live runs your plan may keep started with no source, waiting for one. `0` when your plan does not include them |
+| `sandboxMinMinutes` | the shortest sandbox trial of your plan, in minutes: the trial a run gets when its start asks for none, and the least `sandboxMinutes` may ask for. See [How long the sandbox lasts](live.md#how-long-the-sandbox-lasts-sandboxminutes) |
+| `maxDexPools` | maximum number of decentralized exchange pools your live runs may read at once, across all of them. `0` when your plan includes none. See [DEX pools](live.md#dex-pools) |
+| `liveInstrumentWildcard` | whether a live run of your plan may list the instruments `["*"]`; when `true` there is no `maxLiveInstrumentsPerRun` |
+
+## Comparing plans
+
+`GET /plans` lists every plan of the platform with its limits, from the smallest to the largest, so you
+can see what a change of plan would give before making it. It needs no credential. Each plan has its
+`id` (what `tier` names) and the limits above, with the same meaning:
+
+```bash
+curl https://api.qtsurfer.net/v1/plans
+```
+
+```json
+{
+  "plans": [
+    {"id": "free", "maxExecute": 10, "maxRangeDays": 7, "maxSweepCartesian": 100, "maxDatasets": 3, "maxLiveRuns": 0, "liveInstrumentWildcard": false, "...": "..."},
+    {"id": "basic", "...": "..."}
+  ]
+}
+```
+
+A limit that is the largest whole number has no cap of the plan. The answer may be cached for a minute and
+carries an `ETag`; sent back in `If-None-Match` it gets `304` while nothing changed.
 
 ## Getting your live usage
 

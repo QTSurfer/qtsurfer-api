@@ -7,6 +7,34 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.103] — 2026-12-20
+
+### Added
+
+- `GET /plans` lists every plan of the platform with its limits, from the smallest to the largest, with no credential,
+  so a client can show what a change of plan gives. Each plan has the limits of `GET /account`, with the same meaning.
+- `GET /account` has the limits of live runs: `maxLiveRuns`, `maxDetachedRuns`, `sandboxMinMinutes`, `maxDexPools` and
+  `liveInstrumentWildcard`.
+- A `400` about one field of the body carries `field`, the path of that field (`strategyId`, `walkForward.folds`,
+  `baseConfig.feeRate`), with a `reason`. New reasons: `MISSING_FIELD`, `VALUE_OUT_OF_RANGE` and `VALUE_NOT_ALLOWED`.
+  The messages and statuses do not change.
+- `runInfo.economy.currency` is the currency `funding` is counted in, the quote currency of the instrument (`USDT` on
+  `BTC/USDT` and on `BTC/USDT:USDT`); in a sweep group, only when every dataset's instrument has the same one. It does
+  not change `configHash`.
+- The `progress` of a sweep has `completed`, `failed` and `cancelled`, how the sweep ended run by run; on a finished
+  sweep they add up to `total`. The `progress` of a sweep group has `runsCompleted`, `runsFailed` and `runsCancelled`.
+- `POST /backtest/{exchangeId}/{type}/executeSweep/{requestId}/validate` checks a sweep's body without running it and
+  answers `totalRuns`, `gridSize`, `shards` and every offset outside the data, with its reason.
+- `GET /live/{runId}` and `GET /strategy/{strategyId}/live` carry `feed`: whether the run has anything to read, the
+  subscriptions that feed it with their free places, and a `warning` on a waiting run that nothing feeds.
+
+### Changed
+
+- `DELETE` of a sweep cancels only a running one. A sweep that has already ended is left as it ended, and the answer
+  carries its `status` (`COMPLETED`, `PARTIAL` or `CANCELLED`); before, it was marked `CANCELLED`. A sweep that does
+  not exist or has expired is `404`, as the contract said.
+- A sweep, its sensitivity and the curves of its runs answer `404` to an account other than the one that submitted it.
+
 ## [0.128.102] — 2026-12-20
 
 No field of the contract changes its shape in this version. The keys of a notice's `data` and of `attachContext` take
