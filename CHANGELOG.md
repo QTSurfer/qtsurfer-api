@@ -7,6 +7,27 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.105] — 2026-12-22
+
+### Added
+
+- `GET /backtests` lists your own backtests, sweeps and sweep groups whose result can still be read, the last one submitted
+  first, with their status and the path of their result. `kind` and `strategyId` narrow it, `limit` and `cursor` page it.
+  It takes the `backtests` : `read` scope. New schemas: `BacktestList`, `BacktestSummary` and `BacktestKind`.
+- `rank` accepts several metrics, the most important first, as in `winRate,totalPnlPct,profitRatio`. The three names a sweep
+  group already took order as they did; `totalPnlPct` is accepted as another name for `total`.
+- `rank` also orders a sweep submitted with `offsets`, by what each vector did across its offsets instead of by its worst
+  one. The entries then carry the figures in `acrossOffsets` (new schema: `SweepAcrossOffsets`) and the response echoes
+  `rank`. Without `rank` nothing changes.
+
+### Changed
+
+- The `rank` of a sweep group, in the request and in the response, is a text and no longer a closed list of values.
+
+### Documentation
+
+- The guides no longer say that notice data is read as it was sent, or that a paper run has a default `landing` of its own.
+
 ## [0.128.104] — 2026-12-22
 
 ### Added

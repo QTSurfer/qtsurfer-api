@@ -247,6 +247,7 @@ running are counted only when it is submitted.
 | `order` | `ranked` \| `natural` | `ranked` | `natural` returns every row, untruncated, in stable `runIx` order — use it to materialise durable trial rows |
 | `ranking` | `plateau` \| `raw` | `plateau` | how the `ranked` view is ordered; ignored when `order=natural` |
 | `offset` | string | — | only for a sweep submitted with [`offsets`](#several-attach-offsets-in-one-sweep): read the sweep at this one offset. A value that is none of the sweep's offsets is `400`. No effect on a sweep submitted without `offsets` |
+| `rank` | metrics, comma-separated | — | only for a sweep submitted with `offsets`: order the vectors by [what they did across their offsets](#ranking-across-the-offsets) instead of by their worst one |
 
 `ranking=plateau` sorts by **plateau score** — the objective of the *worst* run in a parameter
 point's immediate neighbourhood — rather than the raw objective, so a spike that doesn't survive
@@ -267,7 +268,7 @@ unadjusted ordering.
 | `leaderboard` | array of [`SweepRunRow`](#leaderboard-rows--sweeprunrow) |
 | `walkForward` | present only for a walk-forward sweep — see [below](#walk-forward-validation) |
 | `emulator` | the [execution emulator](#execution-emulator) as applied, only for a sweep that asked for one |
-| `attachContext` | the [notice data](#notice-data-in-a-sweep) every run of the sweep gave its strategy, as the submit carried it. Absent when it carried none |
+| `attachContext` | the [notice data](#notice-data-in-a-sweep) every run of the sweep gave its strategy, every value as text. Absent when it carried none |
 | `runInfo` | what produced the results: the engine, API and contract versions, the emulator, the funding and fees and a fingerprint of the configuration, see [Run info](#run-info). In every view of the result |
 | `view`, `offsets`, `gridSize`, `attaches` | only for a sweep submitted with [`offsets`](#several-attach-offsets-in-one-sweep): `view` is `robust` or, with `?offset=`, `offset`; `offsets` are the sweep's, sorted, in one spelling each; `gridSize` is the number of parameter vectors; `attaches` has one `{offset, attachedAt, pbo, pboSplits}` per offset, in the order of `offsets`, leaving out what is not known yet |
 | `state` | the same [`JobState`](backtest_execute.md#response--preparejobstate) shape a single execute's result carries — not a lookalike, the same type. See below for how it relates to `status` above |
@@ -442,6 +443,29 @@ By default the result is the `robust` view (`view: "robust"`), which ranks param
   and `pboSplits`: PBO is worked out over the runs of one offset at a time. The top-level `pbo` is the highest of them.
 - `equityCurve` with `topN` or `topPct` chooses vectors by this ranking, and a chosen vector keeps the curve of each of its
   offsets: the `runIx` of a `byOffset` row opens it, as [for any trial](equity_curves.md#sweeps-select-retain-and-fetch-curves).
+
+##### Ranking across the offsets
+
+The worst offset asks how badly a vector can do. `?rank=` asks instead how it did over all of them, with the metrics and the rules
+[a group applies across datasets](#ranking):
+
+`GET .../executeSweep/{requestId}/{sweepId}?rank=winRate,totalPnlPct,profitRatio`
+
+- `rank` names one metric or several, the most important first. `winRate` is the share of the offsets it traded at where it gained,
+  `profitRatio` the sum of its gains over the sum of its losses, and `totalPnlPct` (or `total`) the sum of its `pnlPct`. Each is
+  descending, and the ones left out settle the ties in that order. Any other name, or a metric named twice, is `400`.
+- The three groups of entries stay: a vector still missing an offset, or aborted at one, does not lead for the offsets it has.
+  Within each, a vector that traded at no offset comes last.
+- Each entry carries the figures in `acrossOffsets`: `{entries, wins, winRate, profitRatio, totalPnlPct}`. `winRate` is left out with
+  no entry, and `profitRatio` also when no entry lost. The entry's own fields are still the row of its worst offset, so its
+  top-level `winRate` is still about the trades of that run.
+- The response echoes `rank`, and `ranking` is `raw`: no plateau score is applied over the order you asked for.
+- It is worked out when you read, so it needs nothing in the submit. It has no effect with `?offset=`, with `order=natural` or on
+  a sweep submitted without `offsets`, and `rank` is then not in the response.
+- The offsets read the same data from different moments. `totalPnlPct` across them compares vectors; it is not the return of a
+  portfolio.
+
+##### Other views
 
 Two other views:
 
@@ -948,7 +972,7 @@ for the strategy · `429` sweep capacity or your concurrency limit reached.
 
 | Query param | Type | Default | Notes |
 |---|---|---|---|
-| `rank` | `winRate` \| `profitRatio` \| `total` | `winRate` | the [order](#ranking) of the leaderboard. Any other value is `400`, and the message lists these |
+| `rank` | metrics, comma-separated: `winRate`, `profitRatio`, `totalPnlPct` (or `total`) | `winRate` | the [order](#ranking) of the leaderboard, the most important first. Any other name, or a metric named twice, is `400` |
 
 It is the only query parameter: the leaderboard is ranked by the group's own figures, not by `sweep.objective`,
 which still orders each dataset's own sweep.
@@ -1012,15 +1036,17 @@ Each leaderboard entry is one parameter vector, scored over the datasets that ha
 
 #### Ranking
 
-`rank` chooses the order of the leaderboard. Each order is a list of keys, all descending:
+`rank` chooses the order of the leaderboard. It names one metric or several separated by commas, the most important first, all
+descending. The metrics it leaves out settle the ties, in the order `winRate`, `profitRatio`, `totalPnlPct`:
 
 | `rank` | Order |
 |---|---|
 | `winRate` (default) | `winRate`, then `profitRatio`, then `totalPnlPct` |
 | `profitRatio` | `profitRatio`, then `winRate`, then `totalPnlPct` |
-| `total` | `totalPnlPct`, then `winRate`, then `profitRatio` |
+| `total` or `totalPnlPct` | `totalPnlPct`, then `winRate`, then `profitRatio` |
+| `winRate,totalPnlPct` | `winRate`, then `totalPnlPct`, then `profitRatio` |
 
-In all three:
+In every order:
 
 - A vector with **at least one entry comes before one with none**.
 - A `profitRatio` that is absent because no entry lost counts as the highest value: the vector that never lost ranks above

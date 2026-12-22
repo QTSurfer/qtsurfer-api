@@ -179,7 +179,7 @@ touched.
 | **[Market data](docs/market_data.md)** | Discover exchanges and instruments; download hourly ticker or kline segments |
 | **[Exchange listings](docs/exchange_listings.md)** | Follow what happens to an exchange's instruments: new listings, halts, removals, held back by your plan's delay |
 | **[Strategies](docs/strategy.md)** | Compile a Java or QTScript strategy, validate, list, inspect, delete it; read back its source |
-| **[Backtests](docs/backtest_execute.md)** | Prepare a dataset, run a strategy once, poll the result, plot the equity curve |
+| **[Backtests](docs/backtest_execute.md)** | Prepare a dataset, run a strategy once, poll the result, plot the equity curve; list your backtests and sweeps |
 | **[Parameter sweeps](docs/backtest_sweep.md)** | Run across a parameter grid, walk-forward validation, sensitivity marginals/heatmaps |
 | **[Equity curves](docs/equity_curves.md)** | Plot, compact, resample, delta-encode, retain and fetch backtest or sweep curves |
 | **[Datasets](docs/datasets.md)** | Bring your own data instead of a managed exchange |

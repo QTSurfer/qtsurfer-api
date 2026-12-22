@@ -637,8 +637,8 @@ Inside either body `$context` is the attachment, with these accessors and nothin
 | `$context.hasData("signal.score")` | whether the notice (in a backtest or a sweep, the `attachContext`) carried that key |
 | `$context.getDataCount()`, `$context.getDataKey(i)` | how many entries the notice (or the `attachContext`) carried, and the `i`th key, in ascending order of its characters (upper case before lower case) |
 
-The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: text values, as they
-were sent (see [What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A strategy that
+The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: values that are
+read as text, also a number or a boolean (see [What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A strategy that
 reads a score the provider sends, enters only the sources that pass its threshold, sizes the entry by the score, and leaves
 on a target or a stop:
 

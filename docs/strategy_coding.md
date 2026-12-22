@@ -580,8 +580,8 @@ and `getReason()`, never `null`: `""` on an attach and, on
 a detach, one of `REASON_OWNER`, `REASON_REFUSED`, `REASON_POOL_GONE`, `REASON_CAPACITY`, `REASON_FUNDS` or `REASON_STRATEGY` (as text:
 `"OWNER"`, ...). A source dropped for lack of data, and a `dex` pool of a pair the run already reads (`SAME_PAIR` on the attachment), arrive as `REASON_REFUSED`.
 
-The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: text values, as
-they were sent. A strategy that reads a score the provider sends, enters only the sources that pass its threshold, sizes
+The `data` is what the provider of a [signal channel](signals.md) put in the notice that attached the source: values that
+are read as text, also a number or a boolean ([how they are written](signals.md#the-values-of-data)). A strategy that reads a score the provider sends, enters only the sources that pass its threshold, sizes
 the entry by the score, and leaves on a target or a stop:
 
 ```java

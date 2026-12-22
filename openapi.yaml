@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.104
+  version: 0.128.105
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -1333,6 +1333,73 @@ paths:
       tags:
         - Strategy
 
+  /backtests:
+    get:
+      operationId: listBacktests
+      summary: List your backtests and sweeps
+      description: |
+        Your own backtests, sweeps and sweep groups whose result can still be read, the last one
+        submitted first. `kind` and `strategyId` narrow the list.
+
+        **What is in it.** One entry per submit. The sweeps a group makes, one per dataset, belong
+        to the group and are not listed; `prepare` requests are not either. A job leaves the list
+        when its result expires, so what is listed can be opened with its `_links.result.href`.
+        Submitting again a job that is still there answers the same id and changes nothing in the
+        list; one that is run again, after it failed or expired, moves to its new `createdAt`.
+        Jobs submitted before this list existed are not in it.
+
+        **Status.** `status` uses one vocabulary for the three kinds, the `state.status` of a
+        backtest. A sweep or a group that ended `PARTIAL` or `CANCELLED` is `Aborted`; its own
+        result says which.
+
+        **Pages.** Follow `_links.next.href` while it is there; the last page has no `_links`.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: Only the jobs of this kind. Any other value is `400`.
+          schema:
+            $ref: '#/components/schemas/BacktestKind'
+        - name: strategyId
+          in: query
+          required: false
+          description: Only the jobs of this strategy.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: How many to return, at most. A higher value than the maximum is read as the maximum.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: Where the page starts, taken from `_links.next.href`. Without it, the first page.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of the list, empty when there is nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BacktestList'
+        '400':
+          description: The `kind`, `limit` or `cursor` is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+      security:
+        - bearerAuth: []
+      tags:
+        - Backtesting
   '/backtest/{exchangeId}/{type}/prepare':
     post:
       operationId: prepareBacktest
@@ -1768,6 +1835,11 @@ paths:
         `offset` to read the sweep at one of its offsets alone (`view: offset`), as a sweep
         submitted with only that `offset` reads. `order=natural` stays flat: one row per run in
         `runIx` order, each row carrying its `offset`.
+
+        `rank` orders the `robust` view by what each vector did **across** its offsets instead of by
+        its worst one: the offsets where it gained, and how much, with the metrics and the rules a
+        group applies across datasets. The three groups of entries stay. Each entry then carries
+        those figures in `acrossOffsets`; its own fields are still the row of its worst offset.
       parameters:
         - name: exchangeId
           in: path
@@ -1827,6 +1899,22 @@ paths:
             `pbo`, with `view: offset`. It has no effect on a sweep submitted without `offsets`.
           schema:
             type: string
+        - name: rank
+          in: query
+          required: false
+          description: >-
+            For the `robust` view of a sweep submitted with `offsets`: order the vectors by these
+            metrics across their offsets. One metric, or several separated by commas with the most
+            important first: `winRate`, the share of the offsets it traded at where it gained;
+            `profitRatio`, the sum of its gains over the sum of its losses; `totalPnlPct`, also
+            `total`, the sum of its `pnlPct`. Each is descending, and the ones left out settle the
+            ties, in that order. `ranking` is then `raw`. Any other name, or a metric named twice, is
+            `400`. It has no effect with `offset`, with `order=natural` or on a sweep submitted
+            without `offsets`; the response carries `rank` only when it was applied.
+          schema:
+            type: string
+            pattern: '^(winRate|profitRatio|total|totalPnlPct)(,(winRate|profitRatio|total|totalPnlPct))*$'
+            example: winRate,totalPnlPct,profitRatio
       responses:
         '200':
           description: Current sweep snapshot and all currently available result rows for the selected view.
@@ -1836,7 +1924,8 @@ paths:
                 $ref: '#/components/schemas/ExecuteSweepResult'
         '400':
           description: >-
-            The `offset` is not one of the sweep's `offsets`; the message lists the ones that are.
+            The `offset` is not one of the sweep's `offsets`, or `rank` names something that is not a
+            metric, or one twice; the message lists the ones that are.
           content:
             application/json:
               schema:
@@ -2306,10 +2395,9 @@ paths:
         and a vector aborted on any dataset comes after all the others, whatever its figures;
         within each of those groups the keys of the order apply, and `gridIx` ascending settles a
         tie on all of them. A `profitRatio` that is absent because no entry lost counts as the highest
-        value. `winRate` (the default): `winRate`, then `profitRatio`, then `totalPnlPct`, each
-        descending. `profitRatio`: `profitRatio`, then `winRate`, then `totalPnlPct`. `total`:
-        `totalPnlPct`, then `winRate`, then `profitRatio`. `sweep.objective` does not enter: it
-        orders each dataset's own sweep.
+        value. The keys are the metrics `rank` names, in its order and each descending, and then the
+        ones it leaves out, in the order `winRate`, `profitRatio`, `totalPnlPct`. `sweep.objective`
+        does not enter: it orders each dataset's own sweep.
 
         **While it runs.** A vector is counted over the datasets whose sweep has ended, and only
         those: a group that is `RUNNING` is a leaderboard of the datasets finished so far, and it can
@@ -2346,14 +2434,16 @@ paths:
           in: query
           required: false
           description: >-
-            The order of the leaderboard. `winRate` ranks by the share of datasets where the vector
-            gained, then its `profitRatio`, then `totalPnlPct`. `profitRatio` ranks by `profitRatio`,
-            then `winRate`, then `totalPnlPct`. `total` ranks by `totalPnlPct`, then `winRate`, then
-            `profitRatio`. Any other value is `400` and the message lists these.
+            The order of the leaderboard: one metric, or several separated by commas with the most
+            important first, as in `winRate,totalPnlPct,profitRatio`. The metrics are `winRate`,
+            `profitRatio` and `totalPnlPct`, which `total` names too, each descending. The ones left
+            out settle the ties, in that same order. Any other name, or a metric named twice, is
+            `400`.
           schema:
             type: string
-            enum: [winRate, profitRatio, total]
+            pattern: '^(winRate|profitRatio|total|totalPnlPct)(,(winRate|profitRatio|total|totalPnlPct))*$'
             default: winRate
+            example: winRate,totalPnlPct,profitRatio
       responses:
         '200':
           description: The group as it stands now.
@@ -2362,7 +2452,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ExecuteSweepGroupResult'
         '400':
-          description: The `rank` is not one of the orders the group has; the message lists them.
+          description: The `rank` names something that is not a metric of the group, or one twice; the message says which exist.
           content:
             application/json:
               schema:
@@ -9708,6 +9798,8 @@ components:
             `true` when the vector has a result at every offset. A vector that is not complete is
             ranked on the offsets finished so far, after the complete ones, and can move when the
             rest arrive. Present only on the entries of the `robust` view.
+        acrossOffsets:
+          $ref: '#/components/schemas/SweepAcrossOffsets'
         byOffset:
           type: array
           description: >-
@@ -9875,6 +9967,41 @@ components:
             than a measurement — for a row whose curve was not promoted, the point count is derived
             from the trade count (one equity point per closed trade) instead of being read from the
             store.
+    SweepAcrossOffsets:
+      type: object
+      description: >-
+        What one parameter vector did across the offsets it has a result for. The offsets of a sweep
+        read the same data from different moments, so `totalPnlPct` is a figure to compare vectors
+        with, not the return of a portfolio.
+      required: [entries, wins, totalPnlPct]
+      properties:
+        entries:
+          type: integer
+          minimum: 0
+          description: The offsets where it closed at least one trade and its run did not abort.
+        wins:
+          type: integer
+          minimum: 0
+          description: The entries with a `pnlPct` above zero.
+        winRate:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: >-
+            `wins` over `entries`. Absent when there is no entry. It is not the `winRate` of a row,
+            which is the share of one run's trades that won.
+        profitRatio:
+          type: number
+          format: double
+          description: >-
+            The sum of the `pnlPct` of the entries that gained over the absolute value of the sum of
+            those that lost. Absent when no entry lost, which ranks as the highest value, and when
+            there is no entry.
+        totalPnlPct:
+          type: number
+          format: double
+          description: The sum of the `pnlPct` of the entries.
     SweepOffsetRow:
       type: object
       description: >-
@@ -10166,7 +10293,13 @@ components:
           description: >-
             Which ordering was actually applied, which is not always the one requested: a sweep
             with no stored parameter grid cannot be plateau-ranked and falls back to `raw`. Always
-            `raw` when `order=natural`.
+            `raw` when `order=natural` and when `rank` was applied.
+        rank:
+          type: string
+          description: >-
+            The metrics across the offsets the leaderboard is ordered by, as asked for in `rank`,
+            without spaces. Present only when `rank` was applied.
+          example: winRate,totalPnlPct,profitRatio
         pbo:
           type: number
           format: double
@@ -10325,6 +10458,102 @@ components:
         vectorsRun:
           type: integer
           description: Vectors this fold evaluated in-sample before picking its winner.
+    BacktestKind:
+      type: string
+      description: >-
+        What was submitted: `backtest`, one run (`execute`); `sweep`, a parameter sweep
+        (`executeSweep`), walk-forward included; `group`, a sweep over several datasets
+        (`executeSweepGroup`).
+      enum: [backtest, sweep, group]
+    BacktestList:
+      type: object
+      required: [backtests]
+      properties:
+        backtests:
+          type: array
+          description: The jobs, the last one submitted first.
+          items:
+            $ref: '#/components/schemas/BacktestSummary'
+        _links:
+          type: object
+          description: Present only when there is another page.
+          required: [next]
+          properties:
+            next:
+              type: object
+              required: [href]
+              properties:
+                href:
+                  type: string
+                  description: The path of the next page, with the same filters.
+    BacktestSummary:
+      type: object
+      required: [id, kind, strategyId, createdAt, status, exchangeId, type, _links]
+      properties:
+        id:
+          type: string
+          description: The `jobId`, `sweepId` or `groupId` the submit answered.
+        kind:
+          $ref: '#/components/schemas/BacktestKind'
+        strategyId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+          description: When it was submitted.
+        status:
+          type: string
+          enum: [New, Started, Completed, Aborted, Failed]
+          description: >-
+            How it stands now. A sweep or a group that is running is `Started`, and one that ended
+            `PARTIAL` or `CANCELLED` is `Aborted`.
+        exchangeId:
+          type: string
+          description: The exchange of the data, `user` for your own datasets.
+          example: binance
+        type:
+          $ref: '#/components/schemas/DataSourceType'
+        instrument:
+          type: string
+          description: The instrument it ran on. Absent for a group, which runs over several datasets.
+          example: BTC/USDT
+        from:
+          type: string
+          format: date-time
+          description: The start of its data. Absent for a group.
+        to:
+          type: string
+          format: date-time
+          description: The end of its data. Absent for a group.
+        datasets:
+          type: integer
+          minimum: 1
+          description: How many datasets a group runs over. Present only for a group.
+        _links:
+          type: object
+          required: [result]
+          properties:
+            result:
+              type: object
+              required: [href]
+              properties:
+                href:
+                  type: string
+                  description: The path its status and result are read at.
+      example:
+        id: 4GmNN0i9
+        kind: backtest
+        strategyId: 5f0c2f6e
+        createdAt: '2026-12-22T10:15:04.512Z'
+        status: Completed
+        exchangeId: binance
+        type: ticker
+        instrument: BTC/USDT
+        from: '2026-12-01T00:00:00Z'
+        to: '2026-12-08T00:00:00Z'
+        _links:
+          result:
+            href: /v1/backtest/binance/ticker/execute/4GmNN0i9
     ExecuteSweepGroupRequest:
       type: object
       required: [strategyId, sweep]
@@ -10649,8 +10878,10 @@ components:
             while the group runs.
         rank:
           type: string
-          enum: [winRate, profitRatio, total]
-          description: The order the leaderboard is in, the one asked for in `rank` or `winRate` by default.
+          description: >-
+            The order the leaderboard is in: what was asked for in `rank`, without spaces, or
+            `winRate` by default.
+          example: winRate,totalPnlPct,profitRatio
         datasets:
           type: array
           description: >-

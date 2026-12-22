@@ -11,6 +11,7 @@ equity curve. For running the *same* strategy across a parameter grid instead, s
 | `POST` | `/backtest/{exchangeId}/{type}/execute` | Run a strategy against a prepared dataset |
 | `GET` | `/backtest/{exchangeId}/{type}/execute/{jobId}` | Poll the execution result |
 | `DELETE` | `/backtest/{exchangeId}/{type}/execute/{jobId}` | Cancel a running execution |
+| `GET` | `/backtests` | [List](#listing-your-backtests-and-sweeps) your backtests, sweeps and sweep groups |
 
 `{type}` is the [`DataSourceType`](../openapi.yaml): `ticker`, `kline` or `funding`.
 
@@ -504,6 +505,50 @@ request next to them. A field that does not apply is left out; none is ever `nul
 
 Requests cancellation; status transitions to `Aborted` once processed — asynchronous, so poll
 `GET` to confirm. `200` `{"status": "cancelling", "jobId": "..."}` · `404` not found.
+
+## Listing your backtests and sweeps
+
+`GET /backtests`
+
+Your own backtests, [sweeps](backtest_sweep.md) and [sweep groups](backtest_sweep.md#reading-a-group) whose result can still be
+read, the last one submitted first. You do not have to keep the ids to find them again.
+
+| Query param | Type | Default | Notes |
+|---|---|---|---|
+| `kind` | `backtest` \| `sweep` \| `group` | — | only the jobs of this kind |
+| `strategyId` | string | — | only the jobs of this strategy |
+| `limit` | integer, up to 200 | 50 | how many per page |
+| `cursor` | string | — | where the page starts; it comes in `_links.next.href` |
+
+```bash
+curl -s "https://api.qtsurfer.net/v1/backtests?kind=sweep&limit=20" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "backtests": [
+    {
+      "id": "swp_9f2b7c10", "kind": "sweep", "strategyId": "5f0c2f6e",
+      "createdAt": "2026-12-22T10:15:04.512Z", "status": "Completed",
+      "exchangeId": "binance", "type": "ticker", "instrument": "BTC/USDT",
+      "from": "2026-12-01T00:00:00Z", "to": "2026-12-08T00:00:00Z",
+      "_links": {"result": {"href": "/v1/backtest/binance/ticker/executeSweep/5ikYAMIO/swp_9f2b7c10"}}
+    }
+  ],
+  "_links": {"next": {"href": "/v1/backtests?limit=20&kind=sweep&cursor=1797934504512-swp_9f2b7c10"}}
+}
+```
+
+- **One entry per submit.** The sweeps a group makes, one per dataset, are read through the group and are not listed. `prepare`
+  requests are not listed.
+- **A job leaves the list when its result expires**, so what is listed can be opened. Jobs submitted before the list existed are not
+  in it.
+- **Submitting the same request again** while its job is still there answers the same id and changes nothing in the list. If the job had failed or
+  expired it is run again, and moves to its new `createdAt`.
+- **`status`** is in the vocabulary of [`state.status`](#where-a-jobs-status-lives) for the three kinds. A sweep or a group that
+  ended `PARTIAL` or `CANCELLED` is `Aborted` here; its own result says which.
+- A `group` has `datasets`, how many it runs over, in place of `instrument`, `from` and `to`.
+- Follow `_links.next.href` for the next page. The last page has no `_links`.
 
 ## Visualizing the equity curve
 
