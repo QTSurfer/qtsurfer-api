@@ -561,6 +561,11 @@ don't need a second call to see what a dataset covers.
 `ready`, plus `_links.self`. The bulk listing never mints these — a presigned download URL for
 every dataset on a screen that renders no chart isn't worth the exposure.
 
+**What you can tell without downloading the file.** `from` and `to` are the instants of the first and the last row of
+the current version, so whether a late attach fits in every dataset of a collection is a comparison: `from` plus the `offset`
+has to fall before `to`. `gaps` and `largestGapSteps` say how complete the rows are, and the quote currency is the second
+part of `instrument` (`SOL` in `TOKEN/SOL`). The decimals of a token and the instant a pump.fun curve completed are not kept.
+
 ### `meta` — how a dataset came to be
 
 An import writes down what it was asked for on the dataset itself, once, when the dataset is created.

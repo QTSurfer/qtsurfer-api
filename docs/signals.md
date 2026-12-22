@@ -162,7 +162,7 @@ POST /signals/channels/{channelId}/notices
 | `source` | Required. The instrument: a source as a start takes it (see [Sources](live.md#sources)), without `type` and with the instruments named one by one. For a `cex` source, 1 to 10 pairs, with no `*`. For a `dex` source, exactly one pool. |
 | `ref` | Optional, up to 64 characters. It names the alert, not the instrument: the instrument is already in `source`. The same `ref` to the same channel answers the notice it made while that notice has not expired (before its `expiresAtMs`), so a retried request or a repeated alert is safe, and that repeat does not count against the channel's rate. Once the notice has expired, the same `ref` makes a new notice, which counts against the rate like any other: an alert about the same instrument a while later is delivered. |
 | `expiresIn` | Optional, `1` to `3600` seconds, `300` by default. A delivery not made by then is `EXPIRED`. A subscription whose delay is longer than this never receives the notice. |
-| `data` | Optional. Text for buyers to read with the notice: up to 32 entries. Keys start with a letter and are letters of either case, digits and `_`, in parts separated by `.`, up to 64 characters; a key keeps the case it was sent in, and two keys that differ only in case (`delaySec` and `delaysec`) are `400`. The rules are the same for a backtest's `attachContext`. Values are 1 to 256 characters with no control characters. The strategy of a run the notice feeds reads them in `onAttach`: see [What the strategy reads from a notice](#what-the-strategy-reads-from-a-notice). |
+| `data` | Optional. What buyers should read with the notice: up to 32 entries. Keys start with a letter and are letters of either case, digits and `_`, in parts separated by `.`, up to 64 characters; a key keeps the case it was sent in, and two keys that differ only in case (`delaySec` and `delaysec`) are `400`. The rules are the same for a backtest's `attachContext`. A value is a text, a number or `true`/`false`, and is kept as text: see [The values of `data`](#the-values-of-data). The strategy of a run the notice feeds reads them in `onAttach`: see [What the strategy reads from a notice](#what-the-strategy-reads-from-a-notice). |
 
 `deliveries` is how many runs the notice goes to: those fed, when it is published, by a subscription that is active
 and not expired. What each delivery did is the buyer's to read; `GET /signals/channels/{channelId}/notices` shows you
@@ -187,6 +187,24 @@ instrument and the `ref` is not.
 
 What else a buyer should read with the alert, such as the token's name, goes in `data`.
 
+### The values of `data`
+
+Send each value as you have it, a text, a number or a boolean. The platform keeps it as text, and that text is what the
+strategy, the deliveries and the attachment show:
+
+| You send | It is read as |
+|---|---|
+| `"up"` | `"up"`, as sent |
+| `37`, `37.0` | `"37"` |
+| `1.50` | `"1.5"` |
+| `1.2e-5` | `"0.000012"` |
+| `true` | `"true"` |
+
+The text has 1 to 256 characters and no control characters. An empty text, `null`, a list or an object is `400` with the key
+in `field` (`data.delaySec`), and the notice is not published: leave out a key you have no value for, such as the name of a
+token that has none. Send as text a number with more digits than a double holds, such as an amount in the smallest unit of
+a token.
+
 ### What the strategy reads from a notice
 
 A notice reaches a run as a source attached to it, and the strategy of that run is told of the attachment in `onAttach`
@@ -197,15 +215,15 @@ carry it; `$context.hasData(key)`, `$context.getDataCount()` and `$context.getDa
 strategy reads the same four from the `StrategyContext` it is given. A key is found by its exact text, case included, so
 agree on one spelling per field with the buyers of the channel (for example `delaySec`) and keep to it.
 
-- **The values are text, as they were sent.** What is a number, and what a score has to reach, is the strategy's to
+- **The values are text**, also the ones sent as a number or a boolean ([how they are written](#the-values-of-data)). What is a number, and what a score has to reach, is the strategy's to
   decide; a provider may send anything within the limits above, so a strategy parses defensively.
 - **What a key means is the provider's to say.** The platform does not interpret `data`: which keys a channel sends, what
   they measure and the direction of a scale (whether a higher number is better or worse) are for the provider to document
   to its buyers, and a strategy that reads a key follows that documentation.
 - **Only an attachment made from a notice carries data in a live run.** The source a run starts with and one attached
   by hand (`POST /live/{runId}/attachments`) have none: the accessors answer `""` and `0`.
-- **A backtest or a sweep has no notice, so it reads the data from its request.** `attachContext` is a map of text with
-  the limits of a notice's `data`, and the strategy reads it in `onAttach` through the same accessors
+- **A backtest or a sweep has no notice, so it reads the data from its request.** `attachContext` is a map with
+  the rules of a notice's `data`, and the strategy reads it in `onAttach` through the same accessors
   ([Notice data in a backtest](backtest_execute.md#notice-data-in-a-backtest), [in a sweep](backtest_sweep.md#notice-data-in-a-sweep)).
   A strategy that gates on `risk.score` can be run over a capture with the score a provider would have sent, and without
   it: without `attachContext` the accessors answer `""` and `0`. The result echoes what the strategy was given.

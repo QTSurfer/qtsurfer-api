@@ -4,7 +4,7 @@ Run a strategy across a parameter grid instead of one fixed set of values, poll 
 leaderboard, optionally validate the winner out of sample with walk-forward folds, and inspect
 which parameters actually moved the objective.
 
-All five endpoints share `{exchangeId}/{type}/executeSweep/{requestId}` (`requestId` is the
+All six endpoints share `{exchangeId}/{type}/executeSweep/{requestId}` (`requestId` is the
 `jobId` from `POST /backtest/{exchangeId}/{type}/prepare` — a sweep reuses the same prepared
 dataset, never a fresh one). `{type}` is `ticker` or `kline`; a kline sweep, walk-forward included,
 runs over bars of the cadence the request was prepared at (see
@@ -37,13 +37,13 @@ To run one grid over several of your datasets at once and rank every parameter v
 | `baseConfig` | [`SweepBaseConfig`](#baseconfig--sweepbaseconfig) | — | backtest config shared by every trial |
 | `walkForward` | [`WalkForwardRequest`](#walk-forward-validation) | — | opt in to out-of-sample validation instead of a flat sweep |
 | `equityCurve` | [`EquityCurveRequest`](equity_curves.md#sweeps-select-retain-and-fetch-curves) | `{mode: "auto"}`, which retains no curve | select retained trial curves and their default response transform. `topN` or `topPct` is what keeps curves: with `auto`, as with `none`, no row has one |
-| `storeSignals` | boolean | `false` | store signals for every trial; keep `false` for normal sweeps |
+| `storeSignals` | boolean | `false` | has no effect today: a sweep keeps no signals of its runs. To read the signals of one, send its `params` to [`execute`](backtest_execute.md#executing-a-backtest) with `storeSignals: true` |
 | `shards` | integer ≥ 0 | `0` | requested horizontal shard count; `0` selects automatically |
 | `minTradeFloor` | integer ≥ 0 | `30` | trials below this trade count are flagged (`belowTradeFloor`) but stay in the results |
 | `offset` | string | — | attach every trial late: a duration after the first data point or an ISO-8601 date-time, as a [backtest](backtest_execute.md#attaching-late-as-live-does) takes it |
 | `offsets` | array of string, 2–16 | — | run the grid at several late attaches in one sweep, each value as `offset` takes it, and rank every parameter vector by its worst one. Not with `offset` or `walkForward`; see [Several attach offsets in one sweep](#several-attach-offsets-in-one-sweep) |
 | `attachDelay` | string | `0s` | a duration from the notice to the first data point; adds to `offset`, or to each of `offsets` |
-| `attachContext` | object | — | text the strategy of every run reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, keys such as `risk.score` or `delaySec` (at most 64 characters, case kept as sent), string values of 1 to 256 characters. One map for the whole sweep, every offset and fold included. `{}` or `null` is the same as leaving it out. See [Notice data in a sweep](#notice-data-in-a-sweep) |
+| `attachContext` | object | — | data the strategy of every run reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, keys such as `risk.score` or `delaySec` (at most 64 characters, case kept as sent), values that are a text, a number or a boolean. One map for the whole sweep, every offset and fold included. `{}` or `null` is the same as leaving it out. See [Notice data in a sweep](#notice-data-in-a-sweep) |
 
 #### `sweep` — `SweepSpecRequest`
 
@@ -136,7 +136,7 @@ The result carries `emulator` with every default filled in; sending it back repe
 | Parameter | Default | Meaning |
 |---|---|---|
 | `pool` | — (required) | `pumpCurve` (pump.fun's bonding curve), `pumpSwap`, or `constantProduct` |
-| `landing` | `nextClose` in a sweep and in `/execute`; `worstOfNext` in a paper run | where an order fills: the close of the next bar; `worstOfNext`, the next bar's high for a buy and low for a sell, the worst price the next bar offered; `nextOpen`; or `immediate`, at the signal price. Name it to choose another; the emulator returned with the result carries the value that ran |
+| `landing` | `nextClose`, in a sweep, in `/execute` and in a paper run | where an order fills: the close of the next bar; `worstOfNext`, the next bar's high for a buy and low for a sell, the worst price the next bar offered; `nextOpen`; or `immediate`, at the signal price. Name it to choose another; the emulator returned with the result carries the value that ran |
 | `maxSlippagePct` | no limit | an order whose average price is worse than the signal's by more than this is refused and pays only the network fee |
 | `networkFee` | `0.000005` | fixed fee per order, in SOL |
 | `barPrice` | `average` | what a bar's close is: the average price of its last swap, or `spot` |
@@ -197,7 +197,7 @@ it stays the size of the grid, and `walkForward.totalRuns` is what the sweep cos
 `queued: false` means an identical sweep already existed and this call did not enqueue a
 duplicate — prepare and execute requests are idempotent, keyed on their body. The `sweepId` depends
 on the engine too: after an engine upgrade the same body is a new sweep, computed again. A submit that
-carried an [`attachContext`](#notice-data-in-a-sweep) echoes it, as sent, at the top level of this answer.
+carried an [`attachContext`](#notice-data-in-a-sweep) echoes it, every value as text, at the top level of this answer.
 
 Errors: `400` invalid spec (an `offsets` list or an `attachContext` that cannot be taken included), a `type` that can't be swept yet
 (`funding`), or the expanded grid, times its offsets, exceeds the server limit · `404` `requestId`
@@ -509,8 +509,8 @@ Two other views:
 
 Live, a notice can carry `data`, which the strategy reads in `onAttach`
 ([What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A sweep has no notice, so, as
-for a [backtest](backtest_execute.md#notice-data-in-a-backtest), it takes the same text from its request:
-`attachContext`, a flat map of text to text that the strategy of every run reads in `onAttach` through `getData`, `hasData`,
+for a [backtest](backtest_execute.md#notice-data-in-a-backtest), it takes the same data from its request:
+`attachContext`, a flat map from a key to a text, a number or a boolean that the strategy of every run reads in `onAttach` through `getData`, `hasData`,
 `getDataCount` and `getDataKey` ([Java](strategy_coding.md#notice-data-in-a-backtest-or-a-sweep),
 [QTScript](qtscript.md#notice-data-in-a-backtest-or-a-sweep)). A strategy that gates on `risk.score` is swept over its
 grid at the score a provider would have sent.
@@ -523,7 +523,7 @@ curl -X POST "https://api.qtsurfer.net/v1/backtest/user/ticker/executeSweep/$PRE
     "strategyId": "2ul144qe9tlwzu5anhwvc6",
     "sweep": {"sampler": "grid", "objective": "sharpe",
               "params": {"maxRisk": {"from": 40, "to": 90, "step": 10}}},
-    "attachContext": {"risk.score": "72"}
+    "attachContext": {"risk.score": 72}
   }'
 ```
 
@@ -542,9 +542,11 @@ curl -X POST "https://api.qtsurfer.net/v1/backtest/user/ticker/executeSweep/$PRE
 
 - **The limits are those of a notice's `data`.** Up to 32 entries; each key starting with a letter and made of letters of
   either case, digits and `_`, with parts separated by `.` (`risk.score`, `delaySec`), up to 64 characters, kept in the case
-  it was sent in (two keys that differ only in case, such as `delaySec` and `delaysec`, are `400`); each value a string of 1 to 256
-  characters with no control characters. A number is sent as text (`"72"`), and a value that is not a string is `400`. So
-  is a map outside any other limit: the message says what is wrong, and nothing is created.
+  it was sent in (two keys that differ only in case, such as `delaySec` and `delaysec`, are `400`); each value a text, a number or
+  a boolean, of 1 to 256 characters once written as text. A map outside any limit is `400`: the message says what is wrong, and
+  nothing is created.
+- **The strategy reads text, and the answer returns text.** `72` and `72.0` are `"72"`, `true` is `"true"`: see
+  [The values of `data`](signals.md#the-values-of-data). So `72` and `"72"` are the same sweep.
 - **One map for the whole sweep.** Every parameter vector reads the same data. With
   [`offsets`](#several-attach-offsets-in-one-sweep) every offset reads the same map, and the `runIx` layout does not change.
   With [`walkForward`](#walk-forward-validation) every fold does, in-sample runs and the out-of-sample run alike. The data
@@ -558,7 +560,7 @@ curl -X POST "https://api.qtsurfer.net/v1/backtest/user/ticker/executeSweep/$PRE
   [backtest](backtest_execute.md#notice-data-in-a-backtest) of the same vector reads with the same `attachContext`, and
   the two agree.
 - **It is echoed.** The `202` of the submit and the [result](#polling-progress-and-the-leaderboard) carry `attachContext`
-  at the top level, as the submit sent it, and have none when the submit sent none.
+  at the top level, every value as text, and have none when the submit sent none.
 - **A group does not take it yet.** [`executeSweepGroup`](#what-a-group-does-not-combine-yet) answers `400`.
 
 ### Run info

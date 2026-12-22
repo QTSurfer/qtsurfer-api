@@ -239,6 +239,10 @@ are `400`.
 "baseConfig": {"initialFunding": 1, "emulator": {"kind": "amm", "params": {"pool": "pumpCurve"}}}
 ```
 
+The account starts with `initialFunding` and nothing else enters or leaves it during the run: there are no deposits and no
+withdrawals, so a plan that adds money every month cannot be represented. Funding the whole plan from the start measures
+something else, an account funded once.
+
 Orders that rest at the venue (a limit order, a stop, a market order an emulator lands on a later
 data point) are filled against the data that follows, as in a sweep.
 
@@ -306,10 +310,10 @@ curl -X POST https://api.qtsurfer.net/v1/backtest/user/ticker/execute \
 
 ### Notice data in a backtest
 
-Live, a notice can carry `data`: text its provider sends with the alert, such as a score, which the strategy reads in
+Live, a notice can carry `data`: what its provider sends with the alert, such as a score, which the strategy reads in
 `onAttach` ([What the strategy reads from a notice](signals.md#what-the-strategy-reads-from-a-notice)). A backtest has
-no notice, so it takes the same text from its request. `attachContext` is a flat map of text to text, and the strategy
-reads it in `onAttach` through the accessors it reads a notice's `data` with: `getData`, `hasData`, `getDataCount` and
+no notice, so it takes the same data from its request. `attachContext` is a flat map from a key to a text, a number or a
+boolean, and the strategy reads it in `onAttach` through the accessors it reads a notice's `data` with: `getData`, `hasData`, `getDataCount` and
 `getDataKey` in Java ([Notice data in a backtest or a sweep](strategy_coding.md#notice-data-in-a-backtest-or-a-sweep)),
 `$context.getData(...)` and its three siblings in QTScript ([the same, in QTScript](qtscript.md#notice-data-in-a-backtest-or-a-sweep)).
 That is how a strategy that gates on what a provider says, such as `risk.score`, is tried over a capture: once with the
@@ -317,9 +321,11 @@ score the provider would have sent, once with another, once without.
 
 - **The limits are those of a notice's `data`.** Up to 32 entries; each key starting with a letter and made of letters of
   either case, digits and `_`, with parts separated by `.` (`risk.score`, `delaySec`), up to 64 characters, kept in the case
-  it was sent in (two keys that differ only in case, such as `delaySec` and `delaysec`, are `400`); each value a string of 1 to 256
-  characters with no control characters. A number is sent as text (`"72"`), and a value that is not a string is `400`. So
-  is a map outside any other limit: the message says what is wrong, and nothing is created.
+  it was sent in (two keys that differ only in case, such as `delaySec` and `delaysec`, are `400`); each value a text, a number or
+  a boolean, of 1 to 256 characters once written as text. A map outside any limit is `400`: the message says what is wrong, and
+  nothing is created.
+- **The strategy reads text, and the answer returns text.** `72` and `72.0` are `"72"`, `true` is `"true"`: see
+  [The values of `data`](signals.md#the-values-of-data). So `72` and `"72"` are the same job.
 - **`{}` and `null` are the same as leaving it out.** The strategy reads no data, the `jobId` is the one the request would
   have without the field, and the result has no `attachContext`.
 - **Only what you send changes.** The other fields of the context the strategy is given (`getId()`, `getExchange()`,
@@ -327,14 +333,14 @@ score the provider would have sent, once with another, once without.
 - **It is part of the job.** The same request with another `attachContext` is another job, and the same entries in another
   order are the same one. A request without `attachContext` keeps the `jobId` it had before the field existed.
 - **It works with a late attach.** `onAttach` runs, with the data, on the data point where the strategy attaches.
-- **The result says what the strategy was given.** `attachContext` comes back in the result, as sent, and is absent when the
+- **The result says what the strategy was given.** `attachContext` comes back in the result, every value as text, and is absent when the
   request carried none.
 
 ```bash
 curl -X POST https://api.qtsurfer.net/v1/backtest/user/ticker/execute \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"prepareJobId":"5ikYAMIO...","strategyId":"2ul144qe9tlwzu5anhwvc6","attachContext":{"risk.score":"72"}}'
+  -d '{"prepareJobId":"5ikYAMIO...","strategyId":"2ul144qe9tlwzu5anhwvc6","attachContext":{"risk.score":72}}'
 # → 202 {"jobId": "6dRw2Zk8..."}
 # results: {..., "attachContext": {"risk.score": "72"}}
 ```
@@ -353,7 +359,7 @@ A [sweep](backtest_sweep.md#notice-data-in-a-sweep) takes the same field.
 | `params` | object | optional, at most 64 entries. Flat map of strategy property name → scalar (number, string or boolean). Keys are the `name` declared on `@StrategyProperty` (not necessarily the Java field it annotates) — `GET`/`POST /strategy` returns `declaredProperties` for the valid names. An unknown key fails the job rather than silently running at defaults. Omit a key to leave it at its default; `null` is not a value. Arrays are rejected — a list is a sweep axis, this endpoint runs exactly one vector. `strategyId`, `storeSignals`, `equityCurve`, `backtestEnabled`, `backtestFakeExecution` are reserved (they configure the job, not the strategy) |
 | `offset` | string | optional — attach late: a duration after the first data point (`10m`, `1h30m`) or an ISO-8601 date-time. See [attaching late](#attaching-late-as-live-does) |
 | `attachDelay` | string | optional, default `0s` — a duration from the notice to the first data point; adds to `offset` |
-| `attachContext` | object | optional — text the strategy reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, keys such as `risk.score` or `delaySec` (at most 64 characters, case kept as sent), string values of 1 to 256 characters. `{}` or `null` is the same as leaving it out. See [notice data in a backtest](#notice-data-in-a-backtest) |
+| `attachContext` | object | optional — data the strategy reads in `onAttach`, as it reads a notice's `data` live: up to 32 entries, keys such as `risk.score` or `delaySec` (at most 64 characters, case kept as sent), values that are a text, a number or a boolean. `{}` or `null` is the same as leaving it out. See [notice data in a backtest](#notice-data-in-a-backtest) |
 
 ### Example
 
@@ -412,7 +418,7 @@ plus `state.status`, not off "not 202 anymore".
 | `equityCurve` | [`EquityCurveResult`](equity_curves.md) — present under the same condition as the yield metrics |
 | `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the run traded on, with every default filled in. Absent when the request named none |
 | `params` | the strategy properties this run was given, echoed back as sent. Absent when the request carried none — its presence is what distinguishes a parameterised run from one at the declared defaults |
-| `attachContext` | the [notice data](#notice-data-in-a-backtest) the strategy was given in `onAttach`, as sent. Absent when the request carried none |
+| `attachContext` | the [notice data](#notice-data-in-a-backtest) the strategy was given in `onAttach`, every value as text. Absent when the request carried none |
 | `runInfo` | what produced the result: the versions, the emulator, the funding and fees, the instant of the first data point and a fingerprint of the configuration, see [Run info](#run-info) |
 | `notices` | diagnostics the engine raised, each `{level, code, message, provenance: execute}`. **Absent means nothing was raised** — the one surface where silence is a real answer. Raised on failed/aborted runs too, and those are the most worth reading: a run with no trades often says why here |
 | `noticesTruncated` | how many notices were dropped past the cap of 50; absent when none were |

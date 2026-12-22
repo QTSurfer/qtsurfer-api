@@ -7,6 +7,28 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.104] — 2026-12-22
+
+### Added
+
+- A value of a notice's `data` or of `attachContext` may be a number or a boolean, not only a text. It is kept, read by the
+  strategy and returned as text: `37` as `"37"`, `1.50` as `"1.5"`, `true` as `"true"`. New schemas: `NoticeDataValue`, for
+  what is sent, and `AttachContextText`, for what the results of a backtest and a sweep return.
+- The `429` of the limit on requests per address carries `Retry-After`. The authentication guide says how to read the
+  `X-RateLimit-*` headers, what a `429` without `Retry-After` means, and which requests are safe to send again.
+
+### Changed
+
+- A paper run that names an emulator that prices a pool and leaves `landing` out fills at the close of the next bar,
+  `nextClose`, as a backtest and a sweep do. Before, it was `worstOfNext`. A run already started keeps what it has, and a
+  run that names no emulator does not change.
+
+### Documentation
+
+- `storeSignals` has no effect on a sweep, which keeps no signals of its runs.
+- A backtest has no deposits or withdrawals after `initialFunding`.
+- What a dataset tells without downloading it, and what it does not keep.
+
 ## [0.128.103] — 2026-12-20
 
 ### Added

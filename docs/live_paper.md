@@ -99,9 +99,12 @@ the size of an order moves the price it gets. So:
 - `GET /strategy/{strategyId}/live` returns the block as you sent it, except that an emulator you
   named is returned with every default filled in (`auto` with a `venue` as the kind it picked) and
   `feeLeg` as `QUOTE` for a pool.
-- The `landing` parameter of `amm` says when an order fills: `immediate`, the default of the choice
-  made without an emulator, at once; `worstOfNext`, the default of `amm` in a paper run (a sweep and `/execute` default to `nextClose`), on the next data point, so a fill
-  appears one bar after the signal. An order that waits is lost if the strategy detaches before it
+- The `landing` parameter of `amm` says when an order fills: `nextClose`, the default when you name
+  the emulator and leave `landing` out, at the close of the next bar, so a fill appears one bar after the signal. It is the
+  default of a sweep and of `/execute` too, so the same `emulator` object trades the same way in the three. The choice made
+  **without** an emulator is another one, `immediate`, at once: to compare a paper run with a backtest, name the emulator in
+  both. The run keeps the value it started with, and `GET /strategy/{strategyId}/live` shows it. The other values are in
+  [Execution emulator](backtest_sweep.md#execution-emulator). An order that waits is lost if the strategy detaches before it
   fills, or if the data ends first. An order the pool refuses (its price is past `maxSlippagePct`, or the
   curve has graduated) is not reported: there is no fill and no trade for it.
 - An unknown kind or parameter, or a value out of range, is `400` naming it, before the run starts.

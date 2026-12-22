@@ -46,6 +46,29 @@ read the expiry of your key ahead of time, [below](#when-your-key-expires), rath
 A key that carries no scopes is answered `403` with the code
 `apikey_without_scopes` and no token (`AuthTokenError`): create a key with at least one scope in the web app.
 
+## How fast you may call
+
+Requests are counted over a short window of seconds, per address they come from. Every answer says where you are:
+
+| Header | Meaning |
+|---|---|
+| `X-RateLimit-Limit` | the requests the window admits |
+| `X-RateLimit-Remaining` | the ones left in the current window |
+| `X-RateLimit-Reset` | the seconds until the window starts again |
+
+Past the limit the answer is `429` with `Retry-After`, in seconds. Read the limits from the headers, not from a number written
+in your code: they can change. The body of this `429` is not the usual `ResponseError`, so decide by the status and the header.
+
+A `429` of an operation is about capacity or your plan, and `Retry-After` tells the two apart:
+
+- **With `Retry-After`**, wait that many seconds and send the same request again.
+- **Without it**, waiting does not help: you reached a limit of your plan or of your account (`reason: PLAN_LIMIT`, for example),
+  and something has to end or change first.
+
+Sending again is safe for the requests that compute something. A `prepare`, an `execute`, a sweep or a sweep group with the same
+body answers the job it already made, with the same id, so a retry after a lost answer does not run it twice and no
+idempotency key is needed. For a notice, send a [`ref`](signals.md#publishing-a-notice).
+
 ## When your key expires
 
 An API key can have an expiry of its own. It is readable in three places, all the same moment, so a client can

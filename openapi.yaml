@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.103
+  version: 0.128.104
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -85,7 +85,15 @@ paths:
                 code: apikey_without_scopes
                 message: This API key has no scopes. Create a key with at least one scope in the web app.
         '429':
-          description: Rate limit exceeded for this API key.
+          description: |
+            Too many requests in a short time. `Retry-After` says how many seconds to wait. The body is
+            not a `ResponseError`: read the status and the headers.
+          headers:
+            Retry-After:
+              description: Seconds to wait before sending the request again.
+              schema:
+                type: integer
+                minimum: 1
       security:
         - apiKeyAuth: []
       tags:
@@ -2453,7 +2461,7 @@ paths:
         the same entries in another order are the same one; a request without `attachContext` has the
         `jobId` it always had.
 
-        Optionally takes `attachContext`: the text the strategy reads in `onAttach`, as it reads a
+        Optionally takes `attachContext`: the data the strategy reads in `onAttach`, as it reads a
         notice's `data` in a live run. See `AttachContext`.
 
         The re-run is an independent execution rather than a replay of the sweep trial — the two
@@ -9203,7 +9211,10 @@ components:
         storeSignals:
           type: boolean
           default: false
-          description: Store signals for every trial. Keep false for normal sweeps.
+          description: |
+            Has no effect today: a sweep keeps no signals of its runs, whatever is sent, and no answer of
+            a sweep links to any. To read the signals of one run, send its `params` to `execute` with
+            `storeSignals: true`.
         shards:
           type: integer
           minimum: 0
@@ -9251,7 +9262,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/AttachContext'
           description: |
-            The text the strategy of every run reads in `onAttach`, as it reads a notice's `data` in
+            The data the strategy of every run reads in `onAttach`, as it reads a notice's `data` in
             a live run. One map for the whole sweep: with `offsets`, every offset reads the same
             one, and with `walkForward`, so does every fold. Sent, it is part of what the sweep is,
             so the same grid with another `attachContext` is another sweep; left out, the sweep and
@@ -9259,8 +9270,9 @@ components:
     AttachContext:
       type: object
       description: |
-        Text the strategy reads in `onAttach`, as it reads the `data` of a notice in a live run: a
-        flat map of text to text. In a backtest or a sweep the strategy gets it from the request,
+        Data the strategy reads in `onAttach`, as it reads the `data` of a notice in a live run: a
+        flat map from a key to a text, a number or a boolean. The strategy always reads text, and
+        the result returns text (`AttachContextText`). In a backtest or a sweep the strategy gets it from the request,
         through the same accessors as live: `getData`, `hasData`, `getDataCount` and `getDataKey`
         of the `StrategyContext` it is given in Java, and `$context` in QTScript. Without it they
         answer `""`, `false` and `0`, as they did before this field existed.
@@ -9269,14 +9281,24 @@ components:
         digits and `_`, with parts separated by `.` (`risk.score`, `delaySec`), up to 64
         characters. A key keeps the case it was sent in, and the strategy finds it by that exact
         text; two keys that differ only in case (`delaySec` and `delaysec`) are `400`. Each value
-        is a string of 1 to 256 characters with no control characters, so a number is sent as text
-        (`"72"`), and what it means is for the strategy to parse. Anything else is `400`, and the
-        message says which limit it broke. They are the limits of a notice's `data`.
+        is a `NoticeDataValue`. Anything else is `400`, and the message says which limit it broke.
+        They are the limits of a notice's `data`.
 
         `{}` and `null` are the same as leaving the field out: no change to the job or sweep, and
         nothing echoed. The other fields of the strategy's context (`getId`, `getExchange`,
         `getSegment`, the instrument) are what a backtest gives it today; this field adds to them
         and replaces none.
+      additionalProperties:
+        $ref: '#/components/schemas/NoticeDataValue'
+      maxProperties: 32
+      examples:
+        - risk.score: 72
+          risk.model: v2
+    AttachContextText:
+      type: object
+      description: |
+        The `attachContext` of a request as the strategy read it: the same keys, every value as
+        text (`NoticeDataValue` says how a number or a boolean is written).
       additionalProperties:
         type: string
         minLength: 1
@@ -9285,6 +9307,24 @@ components:
       examples:
         - risk.score: "72"
           risk.model: v2
+    NoticeDataValue:
+      description: |
+        A value of a notice's `data` or of `attachContext`: a text, a number or a boolean. It is kept
+        as text, which is what the strategy reads and what every answer returns.
+
+        A number is written in plain decimal form, with no exponent and no zeros at the end: `72` and
+        `72.0` are `"72"`, `1.50` is `"1.5"` and `1.2e-5` is `"0.000012"`. A boolean is `"true"` or
+        `"false"`. A text is kept as sent. So `72` and `"72"` are the same value, and `"72.0"`, sent as
+        text, is another. Send as text a number with more digits than a double holds.
+
+        The text has 1 to 256 characters and no control characters. An empty text, `null`, a list or
+        an object is `400`, with the key in `field` (`data.delaySec`).
+      oneOf:
+        - type: string
+          minLength: 1
+          maxLength: 256
+        - type: number
+        - type: boolean
     LateAttachOffset:
       type: string
       description: |
@@ -9456,10 +9496,10 @@ components:
           description: The `attachDelay` the sweep attaches at, present with `offset` or `offsets`.
         attachContext:
           allOf:
-            - $ref: '#/components/schemas/AttachContext'
+            - $ref: '#/components/schemas/AttachContextText'
           description: >-
-            The `attachContext` the sweep runs with, as sent. Present only when the submit carried
-            a non-empty one.
+            The `attachContext` the sweep runs with, every value as text. Present only when the submit
+            carried a non-empty one.
     WalkForwardAccepted:
       type: object
       description: >-
@@ -10075,10 +10115,10 @@ components:
             with `offsets`, with `offsets`.
         attachContext:
           allOf:
-            - $ref: '#/components/schemas/AttachContext'
+            - $ref: '#/components/schemas/AttachContextText'
           description: >-
-            The `attachContext` the sweep ran with, as the submit carried it. Present only for a
-            sweep submitted with a non-empty one.
+            The `attachContext` the sweep ran with, every value as text. Present only for a sweep
+            submitted with a non-empty one.
         runInfo:
           allOf:
             - $ref: '#/components/schemas/RunInfo'
@@ -10991,10 +11031,10 @@ components:
             strategy saw is the first at or after it. Present with `offset`.
         attachContext:
           allOf:
-            - $ref: '#/components/schemas/AttachContext'
+            - $ref: '#/components/schemas/AttachContextText'
           description: >-
-            The `attachContext` the strategy was given in `onAttach`, as sent. Absent when the
-            request carried none, or an empty one.
+            The `attachContext` the strategy was given in `onAttach`, every value as text. Absent when
+            the request carried none, or an empty one.
         runInfo:
           allOf:
             - $ref: '#/components/schemas/RunInfo'
@@ -12595,7 +12635,8 @@ components:
             pool.
 
             Unlike the default execution, an order of such an emulator fills on a later data point
-            (its `landing` parameter), and an order the pool refuses is not reported: no fill and
+            (its `landing` parameter; left out, `nextClose`, the close of the next bar, as in a backtest
+            and in a sweep), and an order the pool refuses is not reported: no fill and
             no trade.
     UpdateLiveRequest:
       type: object
@@ -14350,15 +14391,13 @@ components:
         data:
           type: object
           additionalProperties:
-            type: string
-            minLength: 1
-            maxLength: 256
+            $ref: '#/components/schemas/NoticeDataValue'
           maxProperties: 32
           description: >-
-            Anything else you want subscribers to read with the notice, as text: up to 32 entries, each key starting
+            Anything else you want subscribers to read with the notice: up to 32 entries, each key starting
             with a letter (letters of either case, digits, `_`, parts separated by `.`, up to 64 characters; the case is
-            kept as sent, and two keys that differ only in case are `400`) and each value 1 to 256 characters with no
-            control characters. The rules are those of a backtest's `attachContext`. It is shown with the delivery, and the strategy of the run the notice feeds reads it in
+            kept as sent, and two keys that differ only in case are `400`) and each value a text, a number or a boolean,
+            kept and returned as text (`NoticeDataValue`). The rules are those of a backtest's `attachContext`. It is shown with the delivery, and the strategy of the run the notice feeds reads it in
             `onAttach` (see the Signals guide).
     SignalNoticeAccepted:
       type: object

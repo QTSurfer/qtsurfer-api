@@ -735,8 +735,9 @@ it a command ([Handling a command](#handling-a-command)) and stop the run once t
 
 ### Notice data in a backtest or a sweep
 
-A backtest has no notice, so the data comes from its request: `attachContext`, a map of text with the limits of a notice's
-`data` (up to 32 entries, keys such as `risk.score`, values of 1 to 256 characters). The strategy reads it in `onAttach`
+A backtest has no notice, so the data comes from its request: `attachContext`, a map with the rules of a notice's
+`data` (up to 32 entries, keys such as `risk.score`; a value sent as a number or a boolean is
+[read as text](signals.md#the-values-of-data)). The strategy reads it in `onAttach`
 through the same four accessors as live, `$context.getData`, `$context.hasData`, `$context.getDataCount` and
 `$context.getDataKey`, and a sweep gives the same map to every run of its grid, at every offset and in every fold
 ([a backtest](backtest_execute.md#notice-data-in-a-backtest), [a sweep](backtest_sweep.md#notice-data-in-a-sweep)). Without
