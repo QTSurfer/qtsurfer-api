@@ -142,7 +142,7 @@ A key carries scopes: a map from a resource to the actions it may take on it, in
 | Operation | Scope |
 |---|---|
 | `POST …/prepare`, `DELETE …/execute/{jobId}`, `DELETE …/executeSweep/{requestId}/{sweepId}`, `DELETE …/executeSweepGroup/{groupId}` | `backtests` : `write` |
-| `POST …/execute`, `POST …/executeSweep/{requestId}`, `POST …/executeSweepGroup` | `backtests` : `execute` |
+| `POST …/execute`, `POST …/executeSweep/{requestId}`, `POST …/executeSweepGroup`, and the `/validate` of either sweep | `backtests` : `execute` |
 | `GET /backtests`, `GET …/prepare/{jobId}`, `GET …/execute/{jobId}`, `GET …/executeSweep/…` (result, sensitivity, equity curve), `GET …/executeSweepGroup/{groupId}` | `backtests` : `read` |
 
 **Datasets** — [Datasets](datasets.md)

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.105
+  version: 0.128.106
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -2235,9 +2235,10 @@ paths:
         `GET /backtest/user/{type}/executeSweep/{requestId}/{sweepId}`.
 
         `offset` and `attachDelay` apply to every dataset, each as for a sweep over that dataset
-        alone. An attach that falls outside the data of any dataset is `400` and names it. `offsets`
-        (several attaches in one sweep) and `walkForward` cannot be combined with a group yet and
-        are `400`. A group does not take `attachContext` yet either: it is `400` as well.
+        alone. `offsets` runs the grid at several attaches on every dataset, and the leaderboard then
+        scores a vector over datasets and offsets together. An attach that falls outside the data of
+        any dataset is `400` and names it; `POST .../executeSweepGroup/validate` lists them all.
+        `walkForward` and `attachContext` cannot be combined with a group yet and are `400`.
 
         The group counts as one of your running executions, however many datasets it holds.
 
@@ -2311,14 +2312,14 @@ paths:
               it does not exist or is not yours, it is deleted, it has no ready current version, it
               holds the wrong kind of data for `type` (a `kline` group over a dataset that is not
               `klines`), or its span is longer than your plan's `maxRangeDays`.
-            * `offsets`, `walkForward` or `attachContext`, which a group does not take yet.
-            * An invalid sweep specification, an invalid `offset` or `attachDelay`, an `offset` that
-              falls outside the data of a dataset (the message names it), or a `type` that cannot be
-              swept (`funding`).
+            * `walkForward` or `attachContext`, which a group does not take yet.
+            * An invalid sweep specification, an invalid `offset`, `offsets` or `attachDelay`, an
+              offset that falls outside the data of a dataset (the message names it), or a `type`
+              that cannot be swept (`funding`).
             * A grid over what your plan allows, or over the platform's ceiling on the runs of a
               sweep.
-            * Too many datasets for one group, or too many runs for it: the datasets times the grid.
-              The message says how many datasets, how large the grid and the product it asked for.
+            * Too many datasets for one group, or too many runs for it: the datasets times the grid,
+              times the offsets. The message says how many of each and the product it asked for.
           content:
             application/json:
               schema:
@@ -2358,6 +2359,66 @@ paths:
         - bearerAuth: []
       tags:
         - Backtesting
+  '/backtest/user/{type}/executeSweepGroup/validate':
+    post:
+      operationId: validateSweepGroup
+      summary: Check a sweep over several datasets without running it
+      description: |
+        Takes the body `POST /backtest/user/{type}/executeSweepGroup` takes, checks it the same way
+        and says what the group would be, without starting anything: nothing is prepared or queued and
+        nothing counts against your plan. A body the group would refuse is refused here with the same
+        status and message, with one exception: the attaches that fall outside the data of a dataset.
+        The group is refused for them, and this lists each one with its dataset and the reason, while
+        the rest of the answer describes the group as if they were inside.
+
+        A `200` does not promise the group will be accepted: capacity and the runs you already have
+        running are counted only when it is submitted.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          description: The `type` the group would be submitted with.
+          schema:
+            $ref: '#/components/schemas/DataSourceType'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteSweepGroupRequest'
+      responses:
+        '200':
+          description: What the group would run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepGroupValidation'
+        '400':
+          description: The body would be refused by the group, with the same message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+        '402':
+          description: The strategy uses the pro indicators and your plan does not include them, as for the group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanRequiredError'
+        '403':
+          $ref: '#/components/responses/InsufficientScope'
+        '404':
+          $ref: '#/components/responses/CollectionNotFound'
+        '409':
+          description: The strategy no longer works with the current version of the platform, as for the group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponseError'
+      security:
+        - bearerAuth: []
+      tags:
+        - Backtesting
   '/backtest/user/{type}/executeSweepGroup/{groupId}':
     get:
       operationId: getSweepGroupResult
@@ -2386,6 +2447,11 @@ paths:
 
         No field of an entry is ever `null`: one that has no value is left out.
 
+        **With `offsets`** a vector has one run per dataset and offset, and every one of them counts
+        as a dataset does above: `entries`, `wins` and the sums are over all of them, `runs` says how
+        many there are, and `byDataset` has one item for each, with its `offset`. `offset` in the
+        query reads the leaderboard of one offset alone. `datasets` still counts datasets.
+
         Every sum is of `pnlPct`, never of `pnl`: a collection mixes instruments, `pnl` is in the
         currency of each, and only a percentage of the funds adds up across them. `pnl` is in
         `byDataset` to be read one dataset at a time.
@@ -2412,7 +2478,7 @@ paths:
         Each dataset keeps its own `sweepId` and `requestId`, and its own sweep reads with
         `GET /backtest/user/{type}/executeSweep/{requestId}/{sweepId}`, its sensitivity and its
         equity curves included. The grid and the seed are the same in every dataset, so the `gridIx`
-        of an entry is the `runIx` of its run in each of them.
+        of an entry is the `runIx` of its run in each of them, or its `vectorIx` with `offsets`.
 
         A group that is unknown, has expired, or is another user's is `404`. A group reported
         finished stops counting as one of your running executions.
@@ -2444,6 +2510,17 @@ paths:
             pattern: '^(winRate|profitRatio|total|totalPnlPct)(,(winRate|profitRatio|total|totalPnlPct))*$'
             default: winRate
             example: winRate,totalPnlPct,profitRatio
+        - name: offset
+          in: query
+          required: false
+          description: >-
+            For a group submitted with `offsets`, the one offset the leaderboard is made of, in any
+            spelling of it (`90m` is `1h30m`). Without it the leaderboard is over all of them. An
+            offset the group does not have is `400`, and the message lists the ones it has. Ignored for
+            a group without `offsets`.
+          schema:
+            type: string
+            example: 10m
       responses:
         '200':
           description: The group as it stands now.
@@ -2452,7 +2529,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ExecuteSweepGroupResult'
         '400':
-          description: The `rank` names something that is not a metric of the group, or one twice; the message says which exist.
+          description: >-
+            The `rank` names something that is not a metric of the group, or one twice, or the group does
+            not have the `offset`; the message says which exist.
           content:
             application/json:
               schema:
@@ -10560,12 +10639,11 @@ components:
       description: |
         A sweep over several of your datasets. It takes the fields of a sweep that apply to every
         dataset (`strategyId`, `sweep`, `baseConfig`, `equityCurve`, `minTradeFloor`, `shards`,
-        `offset`, `attachDelay`), and names the datasets in exactly one of two ways: `collectionId`,
+        `offset` or `offsets`, `attachDelay`), and names the datasets in exactly one of two ways: `collectionId`,
         optionally with `excludeDatasetIds`, or `datasetIds`. Sending both `collectionId` and
         `datasetIds`, or neither, is `400`, and so is `excludeDatasetIds` without `collectionId`.
 
-        `offsets`, `walkForward` and `attachContext` are not accepted by a group yet and are
-        `400`. There is no range: each dataset runs over the whole span of its current version,
+        `walkForward` and `attachContext` are not accepted by a group yet and are `400`. There is no range: each dataset runs over the whole span of its current version,
         which your plan's `maxRangeDays` must cover.
       properties:
         strategyId:
@@ -10617,8 +10695,87 @@ components:
           example: [ds_3f9a1c2e7b0d4a5f, ds_8e2b4f19c6a03d7e]
         offset:
           $ref: '#/components/schemas/LateAttachOffset'
+        offsets:
+          type: array
+          minItems: 2
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/LateAttachOffset'
+          description: |
+            Several attaches in one group: the whole grid runs at each of them on every dataset, so
+            the runs are the grid times the offsets times the datasets. All durations or all
+            date-times, as for a sweep. Two that name the same moment count once. Not with `offset`.
+          example: [0s, 1m, 7m]
         attachDelay:
           $ref: '#/components/schemas/LateAttachDuration'
+    SweepGroupValidation:
+      type: object
+      description: What a group would run, as `POST /backtest/user/{type}/executeSweepGroup/validate` answers.
+      required: [totalRuns, gridSize, datasets, outOfRange]
+      properties:
+        totalRuns:
+          type: integer
+          format: int64
+          description: The runs of the whole group, the grid times its offsets times its datasets.
+        gridSize:
+          type: integer
+          description: The parameter vectors of the grid.
+        datasets:
+          type: array
+          description: The datasets the group would freeze now, in ascending order of `datasetId`.
+          items:
+            type: object
+            required: [datasetId, versionId, from, to]
+            properties:
+              datasetId:
+                type: string
+              versionId:
+                type: string
+              name:
+                type: string
+              instrument:
+                $ref: '#/components/schemas/Instrument'
+              from:
+                type: string
+                format: date-time
+              to:
+                type: string
+                format: date-time
+        offsets:
+          type: array
+          description: The group's offsets, smallest first. Present only when the body sends `offsets`.
+          items:
+            type: string
+        outOfRange:
+          type: array
+          description: >-
+            Every offset that leaves nothing of a dataset to run, by dataset and then in the order of
+            `offsets`, each with the reason. Empty when there is none.
+          items:
+            type: object
+            required: [datasetId, offset, reason]
+            properties:
+              datasetId:
+                type: string
+              offset:
+                type: string
+              reason:
+                type: string
+      example:
+        totalRuns: 64
+        gridSize: 4
+        datasets:
+          - datasetId: ds_3f9a1c2e7b0d4a5f
+            versionId: dsv_8e2b4f19c6a03d7e
+            name: BTC 1m
+            instrument: BTC/USDT
+            from: "2026-03-01T00:00:00Z"
+            to: "2026-03-07T00:00:00Z"
+        offsets: [0s, 1m, 7m, 9d]
+        outOfRange:
+          - datasetId: ds_3f9a1c2e7b0d4a5f
+            offset: 9d
+            reason: The strategy would attach at 2026-03-10T00:00:00Z (offset 9d + attachDelay 0s), after the data ends; the data runs from 2026-03-01T00:00:00Z to 2026-03-07T00:00:00Z.
     SweepGroupDataset:
       type: object
       description: |
@@ -10697,7 +10854,7 @@ components:
         totalRuns:
           type: integer
           minimum: 2
-          description: The runs of the whole group, `gridSize` times the number of datasets.
+          description: The runs of the whole group, `gridSize` times the number of datasets, times the offsets if there are any.
         seed:
           type: integer
           format: int64
@@ -10711,7 +10868,12 @@ components:
             in UTC). Present only when the submit carried one.
         attachDelay:
           type: string
-          description: The `attachDelay` every dataset attaches at, present with `offset`.
+          description: The `attachDelay` every dataset attaches at, present with `offset` or `offsets`.
+        offsets:
+          type: array
+          description: The offsets every dataset runs at, in one spelling each and smallest first. Present only when the submit carried them.
+          items:
+            type: string
       example:
         groupId: grp_5d1e0b7c93a24f68
         queued: true
@@ -10740,13 +10902,16 @@ components:
     SweepGroupCell:
       type: object
       description: >-
-        What one vector did on one dataset. `pnl` is in the currency of that dataset's instrument
+        What one vector did on one dataset, at one offset for a group with `offsets`. `pnl` is in the currency of that dataset's instrument
         and is not added across datasets; `pnlPct` is.
       required: [datasetId, trades, entered, pnlPct, pnl, aborted]
       properties:
         datasetId:
           type: string
           example: ds_3f9a1c2e7b0d4a5f
+        offset:
+          type: string
+          description: The offset the run attached at, as `offsets` of the response spells it. Present only for a group with `offsets`.
         trades:
           type: integer
           minimum: 0
@@ -10774,7 +10939,8 @@ components:
       type: object
       description: >-
         One parameter vector, scored over the datasets whose sweep has a result for it. `gridIx` is
-        its position in the grid, which is the `runIx` of its run in the sweep of every dataset.
+        its position in the grid, which is the `runIx` of its run in the sweep of every dataset, or its
+        `vectorIx` there for a group with `offsets`.
       required:
         - rank
         - gridIx
@@ -10795,7 +10961,8 @@ components:
           minimum: 0
           description: >-
             Deterministic zero-based position of the vector in the grid, stable across datasets and
-            ranks. In the sweep of each dataset it is the `runIx` of this vector.
+            ranks. In the sweep of each dataset it is the `runIx` of this vector, or its `vectorIx` for a
+            group with `offsets`.
         params:
           type: object
           additionalProperties: true
@@ -10806,12 +10973,19 @@ components:
           description: >-
             How many datasets have a result for the vector. Fewer than the datasets of the group while
             it runs, or when the sweep of a dataset ended without reaching the vector.
+        runs:
+          type: integer
+          minimum: 1
+          description: >-
+            How many runs the vector is scored over, one per dataset and offset. Present only for a group
+            with `offsets`; without them it is `datasets`.
         entries:
           type: integer
           minimum: 0
           description: >-
-            The datasets where the vector closed at least one trade and did not abort. A position
-            still open when the data ends, never closed, does not count.
+            The datasets where the vector closed at least one trade and did not abort, or with `offsets`
+            the runs, one per dataset and offset. A position still open when the data ends, never
+            closed, does not count.
         wins:
           type: integer
           minimum: 0
@@ -10849,7 +11023,7 @@ components:
           type: array
           description: >-
             The vector's result on each dataset that has one, in the order of `datasets` of the
-            response.
+            response; with `offsets`, one item per dataset and offset, in the order of both.
           items:
             $ref: '#/components/schemas/SweepGroupCell'
     ExecuteSweepGroupResult:
@@ -10929,7 +11103,20 @@ components:
               type: integer
               format: int64
               minimum: 2
-              description: The runs of the whole group, `gridSize` times `datasets`.
+              description: >-
+                The runs of the whole group, the grid times `datasets`, times the offsets if there are any. The
+                query's `offset` does not change it.
+        offsets:
+          type: array
+          description: The offsets of the group, smallest first. Present only for a group submitted with `offsets`.
+          items:
+            type: string
+        attachDelay:
+          type: string
+          description: The delay added to every offset, present with `offsets`.
+        offset:
+          type: string
+          description: The one offset the leaderboard is made of, when the query named it.
         leaderboardSize:
           type: integer
           minimum: 0

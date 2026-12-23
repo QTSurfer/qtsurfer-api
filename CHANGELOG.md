@@ -7,6 +7,25 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.106] — 2026-12-22
+
+### Added
+
+- A sweep group takes `offsets`: the grid runs at each of 2 to 16 attaches on every dataset, and a vector is scored over
+  datasets and offsets together. `offset` in the query of the read makes the leaderboard of one of them. The response
+  carries `offsets`, a vector `runs`, and each item of `byDataset` its `offset`. Groups without `offsets` do not change.
+- `POST /backtest/user/{type}/executeSweepGroup/validate` says what a group would run without starting it, and lists every
+  offset that falls outside the data of a dataset. New schema: `SweepGroupValidation`.
+
+### Fixed
+
+- `feeRate`, `buyFeeRate`, `sellFeeRate`, `initialFunding` and `percentAmountToLock` outside their published limits are now
+  `400` with the `field`. A backtest or a sweep used to accept them.
+
+### Documentation
+
+- The signals guide tells a strategy to check that a key of a notice's `data` is there before reading it.
+
 ## [0.128.105] — 2026-12-22
 
 ### Added

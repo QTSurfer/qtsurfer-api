@@ -852,7 +852,8 @@ scopes](auth.md#the-scope-each-operation-requires).
 | `excludeDatasetIds` | array of string | — | datasets of the collection to leave out. Only with `collectionId` |
 | `datasetIds` | array of string, at least 2 | — | the datasets to run, one by one |
 | `offset` | string | — | attach every trial of every dataset late, as a [sweep](#a-sweep-that-attaches-late) takes it |
-| `attachDelay` | string | `0s` | a duration from the notice to the first data point; adds to `offset` |
+| `offsets` | array of string, 2 to 16 | — | run the grid at [several attaches](#several-attaches-over-every-dataset) on every dataset. Not with `offset` |
+| `attachDelay` | string | `0s` | a duration from the notice to the first data point; adds to `offset` or to each of `offsets` |
 
 Name the datasets in **exactly one** of two ways: `collectionId`, with `excludeDatasetIds` if you want some
 left out, or `datasetIds`. Sending both, or neither, is `400`.
@@ -898,9 +899,10 @@ curl -X POST "https://api.qtsurfer.net/v1/backtest/user/ticker/executeSweepGroup
 | `queued` | `false` when an identical group already existed and this call created nothing |
 | `datasets` | the [frozen list](#the-frozen-list-of-datasets) |
 | `gridSize` | the parameter vectors of the grid, the same in every dataset |
-| `totalRuns` | the runs of the whole group: `gridSize` times the number of datasets |
+| `totalRuns` | the runs of the whole group: `gridSize` times the number of datasets, times the offsets if there are any |
 | `seed` | the effective seed, the same for every dataset |
 | `offset`, `attachDelay` | the attach every dataset takes, in one spelling each. Present only when the submit carried them |
+| `offsets` | the offsets every dataset runs at, smallest first. Present only when the submit carried them, with `attachDelay` |
 
 The `groupId` follows from what the group runs: the datasets and their versions, the strategy, the grid
 and its seed, `baseConfig`, `minTradeFloor`, the attach, and the engine. The same submit again answers with
@@ -955,12 +957,53 @@ dataset](#drilling-down-into-one-dataset).
 `offset` and `attachDelay` apply to every dataset, each as a [sweep](#a-sweep-that-attaches-late) over that
 dataset alone takes them: a duration counts from the first data point of each dataset's own data, and a
 date-time is the same instant for all. An attach that falls outside the data of any dataset, a date-time before
-a dataset's data starts for one, is `400` and names that dataset; nothing is created. A group does not take `offsets` or
-`attachContext` yet, see [What a group does not combine yet](#what-a-group-does-not-combine-yet).
+a dataset's data starts for one, is `400` and names that dataset; nothing is created.
 
-Errors: `400` a selection that is not exactly one of the two forms, an `excludeDatasetIds` without a
+#### Several attaches over every dataset
+
+`offsets` takes 2 to 16 attaches, as [in a sweep](#several-attach-offsets-in-one-sweep): the whole grid runs at each of them
+on every dataset, and the group asks which parameters hold up over datasets **and** attach moments at once. Four datasets,
+four vectors and four offsets are 64 runs.
+
+```json
+{"datasetIds": ["ds_3f9a1c2e7b0d4a5f", "ds_8e2b4f19c6a03d7e"], "offsets": ["0s", "1m", "7m"], "attachDelay": "2s", "...": "..."}
+```
+
+Every run of a vector, one per dataset and offset, counts in its [figures](#a-vector-across-the-datasets) as a dataset does in a
+group without `offsets`: a vector that gains on both datasets at `0s` and loses on both at `7m` has 4 entries and 2 wins. The
+vector then carries `runs`, how many it is scored over, and `byDataset` has one item per dataset and offset, each with its
+`offset`. `?offset=7m` on the read makes the leaderboard of that offset alone. `progress` is always of the whole group.
+
+#### Checking a group before running it
+
+`POST /backtest/user/{type}/executeSweepGroup/validate` takes the same body and starts nothing. A body the group would refuse is
+refused here with the same status and message, except for the attaches outside the data of a dataset: the group is refused for
+them, and this lists every one.
+
+```json
+{
+  "totalRuns": 12,
+  "gridSize": 2,
+  "datasets": [
+    {"datasetId": "ds_3f9a1c2e7b0d4a5f", "versionId": "dsv_8e2b4f19c6a03d7e", "name": "BTC 1m",
+     "instrument": "BTC/USDT", "from": "2026-03-01T00:00:00Z", "to": "2026-03-07T00:00:00Z"},
+    {"datasetId": "ds_8e2b4f19c6a03d7e", "versionId": "dsv_1c7a90d2e48b3f56", "name": "ETH 1m",
+     "instrument": "ETH/USDT", "from": "2026-03-01T00:00:00Z", "to": "2026-03-12T00:00:00Z"}
+  ],
+  "offsets": ["0s", "1m", "9d"],
+  "outOfRange": [
+    {"datasetId": "ds_3f9a1c2e7b0d4a5f", "offset": "9d",
+     "reason": "The strategy would attach at 2026-03-10T00:00:00Z (offset 9d + attachDelay 0s), after the data ends; the data runs from 2026-03-01T00:00:00Z to 2026-03-07T00:00:00Z."}
+  ]
+}
+```
+
+`totalRuns` is what the group would cost, `datasets` the ones it would freeze now. A `200` does not promise the group will be
+accepted: capacity and the runs you already have running are counted only when it is submitted.
+
+Errors of the submit: `400` a selection that is not exactly one of the two forms, an `excludeDatasetIds` without a
 `collectionId` or with an id that is not in the collection, fewer than two datasets, a dataset that is
-refused (above), `offsets`, `walkForward` or `attachContext`, an invalid sweep spec or attach (one that falls outside the data of a
+refused (above), `walkForward` or `attachContext`, an invalid sweep spec or attach (one that falls outside the data of a
 dataset included), a `type` that can't be swept
 (`funding`), a grid over the limits of a sweep, or a group over the [limits of a group](#limits-of-a-group) ·
 `404` the collection does not exist or is not yours · `402` and `409` as for a [sweep](#submitting-a-sweep),
@@ -973,8 +1016,9 @@ for the strategy · `429` sweep capacity or your concurrency limit reached.
 | Query param | Type | Default | Notes |
 |---|---|---|---|
 | `rank` | metrics, comma-separated: `winRate`, `profitRatio`, `totalPnlPct` (or `total`) | `winRate` | the [order](#ranking) of the leaderboard, the most important first. Any other name, or a metric named twice, is `400` |
+| `offset` | string | — | for a group with [`offsets`](#several-attaches-over-every-dataset), the one the leaderboard is made of. One the group does not have is `400`; ignored for a group without them |
 
-It is the only query parameter: the leaderboard is ranked by the group's own figures, not by `sweep.objective`,
+The leaderboard is ranked by the group's own figures, not by `sweep.objective`,
 which still orders each dataset's own sweep.
 
 #### Response — `ExecuteSweepGroupResult`
@@ -986,8 +1030,10 @@ which still orders each dataset's own sweep.
 | `rank` | the order the leaderboard is in: the `rank` asked for, or `winRate` |
 | `datasets` | the [frozen list](#the-frozen-list-of-datasets), each dataset with the `status` of its own sweep (`RUNNING`, `COMPLETED`, `PARTIAL` or `CANCELLED`) and, when that sweep did not complete, its `failReason` |
 | `progress` | `{datasetsDone, datasets, runsDone, runsCompleted, runsFailed, runsCancelled, runs}`: the datasets whose sweep has ended, however it ended, out of all of them, and the runs finished out of the runs of the whole group. `runsCompleted`, `runsFailed` and `runsCancelled` say how the runs of the datasets whose sweep has ended came out: with a result, failed, or not run because that dataset's sweep was cancelled (all of its runs). Once every dataset's sweep has ended they add up to `runs` |
+| `offsets`, `attachDelay` | the offsets of the group and the delay added to each. Present only when it was submitted with `offsets` |
+| `offset` | the one offset the leaderboard is made of, when the query named it |
 | `leaderboardSize` | the parameter vectors that have a result on at least one dataset, before the leaderboard is limited |
-| `truncated` | `true` when the leaderboard shows fewer vectors than `leaderboardSize`. It is limited as the ranked view of a sweep is; every row of a dataset is in that dataset's own sweep, with `order=natural` |
+| `truncated` | `true` when the leaderboard shows fewer vectors than `leaderboardSize`. It is limited as the ranked view of a sweep is, and to fewer vectors when each has many runs; every row of a dataset is in that dataset's own sweep, with `order=natural` |
 | `leaderboard` | array of [vectors](#a-vector-across-the-datasets), in the order of `rank` |
 | `runInfo` | what produced the results of the group, see [Run info](#run-info) |
 | `failed` | only when `status` is `PARTIAL`: one `{datasetId, reason}` for each dataset whose sweep did not complete |
@@ -1001,16 +1047,17 @@ Each leaderboard entry is one parameter vector, scored over the datasets that ha
 | Field | Notes |
 |---|---|
 | `rank` | the vector's position in the order of the response, from 1 |
-| `gridIx` | the vector's position in the grid, from zero. The same in every dataset: it is the `runIx` of the vector's run in the sweep of each |
+| `gridIx` | the vector's position in the grid, from zero. The same in every dataset: it is the `runIx` of the vector's run in the sweep of each, or its `vectorIx` there with `offsets` |
 | `params` | the vector's parameter values |
 | `datasets` | how many datasets have a result for the vector. Fewer than the group's while it runs, or when the sweep of a dataset ended without reaching the vector |
+| `runs` | only with [`offsets`](#several-attaches-over-every-dataset): how many runs the vector is scored over, one per dataset and offset. The figures below then count runs where they say datasets |
 | `entries` | how many of them it **entered**: the vector closed at least one trade and its run did not abort |
 | `wins` | how many entries gained: `pnlPct` above zero. An entry at exactly zero is neither a win nor a loss |
 | `winRate` | `wins` over `entries`. Absent when the vector has no entries (`entries: 0`) |
 | `profitRatio` | the sum of the `pnlPct` of the entries that gained over the absolute value of the sum of the `pnlPct` of the entries that lost. Absent when no entry lost, and when the vector has no entries (`entries: 0`) |
 | `totalPnlPct` | the sum of `pnlPct` over the entries, in percent |
 | `aborted` | `true` when the vector's run aborted on any dataset |
-| `byDataset` | the vector's result on each dataset that has one, in the order of `datasets`: `{datasetId, trades, entered, pnlPct, pnl, aborted}` |
+| `byDataset` | the vector's result on each dataset that has one, in the order of `datasets`: `{datasetId, trades, entered, pnlPct, pnl, aborted}`, plus `offset` with `offsets` |
 
 - **Entry.** A dataset counts for a vector only if the vector traded there. A position still open when the
   data ends, never closed, is not a trade for this, and the row of a run does not say that it was there: a
@@ -1174,9 +1221,9 @@ or not yours.
 - **Each dataset's grid** is held to the limits of a sweep: your plan's grid limit
   ([How large a grid may be](#how-large-a-grid-may-be)) and the platform's ceiling on the runs of one sweep.
   The grid is the same for every dataset, so it is checked once.
-- **The datasets in one group**, and **the runs of the whole group**, the datasets times the grid, each have
-  a ceiling of the platform. A group over either is `400`, and the message says how many datasets, how large
-  the grid and what product it asked for.
+- **The datasets in one group**, and **the runs of the whole group**, the datasets times the grid times the offsets, each
+  have a ceiling of the platform. A group over either is `400`, and the message says how many of each and what product
+  it asked for. [Check it first](#checking-a-group-before-running-it) to know what a group costs.
 - **A dataset's span** is held to your plan's `maxRangeDays`, since a group runs every dataset whole.
 - **Concurrency.** A group counts as one of your running executions (`maxExecute` in
   [`GET /account`](account.md)), however many datasets it holds; the sweeps of its datasets are not counted
@@ -1185,10 +1232,8 @@ or not yours.
 
 ### What a group does not combine yet
 
-`offsets`, `walkForward` and `attachContext` are `400` on a group: a group is one grid, at one attach, over several
-datasets, and one [`attachContext`](#notice-data-in-a-sweep) would be the same text for all of them.
-`offset` and `attachDelay` are taken and apply to every dataset. To read one dataset at several attaches, to validate it
-out of sample, or with the text its notice carried, submit a [sweep](#submitting-a-sweep) of that dataset alone.
+`walkForward` and `attachContext` are `400` on a group: a group runs each dataset whole, and one
+[`attachContext`](#notice-data-in-a-sweep) would be the same text for all of them. To validate a dataset out of sample, or run it with the text its notice carried, submit a [sweep](#submitting-a-sweep) of that dataset alone.
 
 The group computes the figures above and nothing more. Plateau scores, `pbo` and `deflatedSharpe` stay in
 each dataset's own sweep.
