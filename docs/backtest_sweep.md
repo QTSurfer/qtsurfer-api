@@ -970,8 +970,8 @@ four vectors and four offsets are 64 runs.
 ```
 
 Every run of a vector, one per dataset and offset, counts in its [figures](#a-vector-across-the-datasets) as a dataset does in a
-group without `offsets`: a vector that gains on both datasets at `0s` and loses on both at `7m` has 4 entries and 2 wins. The
-vector then carries `runs`, how many it is scored over, and `byDataset` has one item per dataset and offset, each with its
+group without `offsets`: a vector that gains on both datasets at `0s`, closes no trade at `1m` and loses on both at `7m` has 4
+entries and 2 wins over 6 runs. The vector then carries `runs`, how many it is scored over (those 6), and `byDataset` has one item per dataset and offset, each with its
 `offset`. `?offset=7m` on the read makes the leaderboard of that offset alone. `progress` is always of the whole group.
 
 #### Checking a group before running it
@@ -1200,6 +1200,12 @@ The grid and the seed are the same in every dataset, so a vector keeps its place
 of the group is the `runIx` of that vector's row in the sweep of each dataset, and
 `.../executeSweep/{requestId}/{sweepId}/runs/{gridIx}/equityCurve` is its curve on that dataset, where one
 was kept.
+
+In a group with [`offsets`](#several-attaches-over-every-dataset) the vector has one row per offset in each of those sweeps, and
+`gridIx` is their `vectorIx`. The `runIx` to put in that path is `offsetIx × gridSize + gridIx`: `offsetIx` is the position of the
+offset in `offsets` of the response, from zero, and `gridSize` is in the answer to the submit. With a grid of 4 and `offsets`
+`["0s", "1m", "7m"]`, the vector with `gridIx` 2 is run 2 at `0s`, run 6 at `1m` and run 10 at `7m`. `gridIx` alone reaches only
+the first offset.
 
 ### Cancelling a group
 

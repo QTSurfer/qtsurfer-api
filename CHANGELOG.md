@@ -7,6 +7,11 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+### Documentation
+
+- The sweep guide says how to reach the run of a vector at each offset from a group with `offsets`, and its example of entries
+  and wins accounts for every offset.
+
 ## [0.128.106] — 2026-12-22
 
 ### Added
