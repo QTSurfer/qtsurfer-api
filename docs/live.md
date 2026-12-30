@@ -1303,7 +1303,7 @@ Start a run with a `paper` block and its hints are executed in simulation from i
 backtest would execute them — fills, closed trades, equity and the same KPIs a backtest reports:
 
 ```json
-"paper": {"initialFunding": 1000, "feeRate": 0.001, "percentAmountToLock": 20}
+"paper": {"initialFunding": 1000, "feeRate": 0.001, "entryPct": 20}
 ```
 
 Read it back with `GET /live/{runId}/paper` and `GET /live/{runId}/paper/equity`, and the trades it closed, newest

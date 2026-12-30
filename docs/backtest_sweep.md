@@ -94,7 +94,7 @@ Applied identically to every trial in the sweep.
 | `feeRate` | number ≥ 0 | `0.001` | |
 | `buyFeeRate` / `sellFeeRate` | number ≥ 0 | — | override `feeRate` per side |
 | `feeLeg` | `RECEIVED` \| `QUOTE` \| `BASE` | `RECEIVED` | |
-| `percentAmountToLock` | number, 0 < n ≤ 100 | — | share of the account's funds each entry locks, in percent. Left out, an entry locks everything that is free. A live run's [`paper` block](live_paper.md#starting-a-run-with-paper-trading) has a default of its own |
+| `entryPct` | number, 0 < n ≤ 100 | — | share of the account's funds each entry locks, in percent. Left out, an entry locks everything that is free. A `lockPcnt` in the sweep's axes, or in the `params` of a single backtest, wins over it. `percentAmountToLock` is its former name, still accepted; sending both is a `400`. A live run's [`paper` block](live_paper.md#starting-a-run-with-paper-trading) has a default of its own |
 | `emulator` | object `{kind, params}` | — | how orders are filled, see [Execution emulator](#execution-emulator) |
 
 #### Execution emulator
@@ -599,7 +599,7 @@ in the result of a [group](#reading-a-group). A field that does not apply is lef
 | `apiVersion` | the version of the API that accepted the request |
 | `contractVersion` | the version of this contract that the API implemented when it accepted the request |
 | `emulator` | the [execution emulator](#execution-emulator) the run traded on. Always there: `{"kind": "classic"}` when the request named none, which is the default execution. For a sweep it can be the emulator as the request named it until the first run has finished, and is the one the engine resolved, every default filled in, from then on |
-| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE`. In a sweep, a field that a parameter of the plan sets for each run (`lockPcnt`, `amnt`, `backtestFunding`, `backtestFeeRate`, `backtestBuyFeeRate`, `backtestSellFeeRate`, `backtestFeeLeg`) is left out: the runs differ in it |
+| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is), `buyFee`, `sellFee`, `feeLeg` and `entryPct` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE`. In a sweep, a field that a parameter of the plan sets for each run (`lockPcnt`, `amnt`, `backtestFunding`, `backtestFeeRate`, `backtestBuyFeeRate`, `backtestSellFeeRate`, `backtestFeeLeg`) is left out: the runs differ in it |
 | `firstDataAt` | the instant of the first data point the strategy was given, epoch milliseconds like `attachedAt`. Only in the result of a [backtest](backtest_execute.md#run-info); a sweep and a group do not carry it |
 | `configHash` | a fingerprint of the configuration: `sha256:` and 64 lower case hexadecimal digits |
 
@@ -609,7 +609,7 @@ in the result of a [group](#reading-a-group). A field that does not apply is lef
   "apiVersion": "x.y.z",
   "contractVersion": "x.y.z",
   "emulator": {"kind": "classic"},
-  "economy": {"funding": 100.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "percentAmountToLock": 100.0},
+  "economy": {"funding": 100.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "entryPct": 100.0},
   "configHash": "sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24"
 }
 ```
@@ -1137,7 +1137,7 @@ until `status` is no longer `RUNNING` to read the leaderboard of the whole group
   "runInfo": {
     "engineVersions": ["x.y.z"], "apiVersion": "x.y.z", "contractVersion": "x.y.z",
     "emulator": {"kind": "classic"},
-    "economy": {"funding": 100.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "percentAmountToLock": 100.0},
+    "economy": {"funding": 100.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "entryPct": 100.0},
     "configHash": "sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24"
   },
   "leaderboardSize": 44,

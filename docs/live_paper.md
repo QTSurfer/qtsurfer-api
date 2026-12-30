@@ -22,7 +22,7 @@ POST /v1/strategy/6bsh31ikwkuivhtgcoa6s4/live
 {
   "sources": [{"venueType": "cex", "exchange": "binance", "segment": "spot", "type": "ticker",
                "instruments": ["BTC/USDT", "ETH/USDT"]}],
-  "paper": {"initialFunding": 1000, "feeRate": 0.001, "percentAmountToLock": 20}
+  "paper": {"initialFunding": 1000, "feeRate": 0.001, "entryPct": 20}
 }
 
 201
@@ -33,14 +33,14 @@ POST /v1/strategy/6bsh31ikwkuivhtgcoa6s4/live
   "state": "STARTING",
   …
   "paper": {"initialFunding": 1000.0, "buyFeeRate": 0.001, "sellFeeRate": 0.001, "feeLeg": "RECEIVED",
-            "percentAmountToLock": 20.0, "output": "separate"}
+            "entryPct": 20.0, "output": "separate"}
 }
 ```
 
 The block takes the fields of a backtest's `baseConfig` and means the same by them, so the economics of a backtest
 move to a live run in one object, `emulator` included ([below](#execution-emulator)), plus `output` and `accounts`, which
 only a live run has. Three defaults and limits are a paper run's own, said where each field is described: the upper bound of
-`initialFunding`, the default of `percentAmountToLock`, and what an omitted `emulator` does:
+`initialFunding`, the default of `entryPct`, and what an omitted `emulator` does:
 
 | field | default | meaning |
 |---|---|---|
@@ -48,7 +48,7 @@ only a live run has. Three defaults and limits are a paper run's own, said where
 | `feeRate` | `0.001` | Fee rate for both sides (0.001 = 0.1%). |
 | `buyFeeRate` / `sellFeeRate` | `feeRate` | Per-side rates; override `feeRate`. |
 | `feeLeg` | `RECEIVED` | Which asset fees are charged in: `RECEIVED`, `QUOTE` or `BASE`. |
-| `percentAmountToLock` | `10` with `accounts: currency`; `100` with `accounts: instrument` | Share of the account's funds each entry locks, in percent (0–100], never more than the balance that is free. Left out, the strategy's own size applies when it sets one, and otherwise the default of the account mode: a shared account holds back most of its funds for the other pairs, an account per instrument locks everything free, as a backtest does (see [Sizing](#starting-a-run-with-paper-trading) and [One account per instrument](#one-account-per-instrument)). |
+| `entryPct` | `10` with `accounts: currency`; `100` with `accounts: instrument` | Share of the account's funds each entry locks, in percent (0–100], never more than the balance that is free. Left out, the strategy's own size applies when it sets one, and otherwise the default of the account mode: a shared account holds back most of its funds for the other pairs, an account per instrument locks everything free, as a backtest does (see [Sizing](#starting-a-run-with-paper-trading) and [One account per instrument](#one-account-per-instrument)). |
 | `output` | `separate` | `separate`, or `mix` to also write paper items into the run's signals (see [below](#output-separate-or-mix)). |
 | `accounts` | `currency` | `currency`: one shared account per quote currency. `instrument`: one isolated account per instrument, each with its own `initialFunding` (see [One account per instrument](#one-account-per-instrument)). |
 | `emulator` | none | How the accounts fill their orders: `{kind, params}`, the same object as a sweep's [`baseConfig.emulator`](backtest_sweep.md#execution-emulator). Omitted: the curve of a pool for a run on Solana pools, the default execution otherwise (see [below](#execution-emulator)), where a backtest with none always has the default execution. |
@@ -109,18 +109,21 @@ the size of an order moves the price it gets. So:
   curve has graduated) is not reported: there is no fill and no trade for it.
 - An unknown kind or parameter, or a value out of range, is `400` naming it, before the run starts.
 
-**Sizing.** Without `percentAmountToLock`, each entry locks 10% of the account's funds, unless
+**Sizing.** Without `entryPct`, each entry locks 10% of the account's funds, unless
 the strategy sets its own (`emitBuy(price, sizePercent)`, see [Sizing](qtscript.md#sizing)). A backtest defaults to all-in instead, but a live run trades several pairs
 at once, and all-in would let the first one hold the whole account. With `20`, as above, the first
 entry locks 200 of the 1000, and a second entry opened while the first is still open locks 200 too: each
 entry takes that share of the funds, and never more than the balance that is free.
+
+`paper.entryPct` wins over a `lockPcnt` given in the strategy's `params`. A backtest and a sweep are the other way
+round: there the `lockPcnt` wins over `baseConfig.entryPct`.
 
 ### What is refused
 
 Anything invalid is a `400`, never silently adjusted:
 
 ```json
-{"code": 400, "message": "paper.slippage is not a known field (known: [initialFunding, feeRate, buyFeeRate, sellFeeRate, feeLeg, percentAmountToLock, output, accounts, emulator])"}
+{"code": 400, "message": "paper.slippage is not a known field (known: [initialFunding, feeRate, buyFeeRate, sellFeeRate, feeLeg, entryPct, output, accounts, emulator])"}
 {"code": 400, "message": "paper.initialFunding must be > 0"}
 {"code": 400, "message": "paper.output must be one of [separate, mix]"}
 {"code": 400, "message": "paper.accounts must be one of [currency, instrument]"}
@@ -171,7 +174,7 @@ Three things to know:
   pair: with a shared account, a `*/USDT` run at 25% per entry can hold four instruments from one USDT
   wallet, and what it sells comes back as USDT. Use the isolated mode to ask "how would this strategy
   have done on this instrument alone"; use the shared one to ask how the run behaves with one wallet.
-- **Without `percentAmountToLock`, an entry locks the whole free balance**, as a backtest does, because
+- **Without `entryPct`, an entry locks the whole free balance**, as a backtest does, because
   nothing is shared. The shared account keeps its 10% default. A value you give wins in both.
 
 The instruments have to be named: `"instruments": ["*"]`, or a pair with a `*` on one side, is refused
@@ -211,7 +214,7 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
     "gaps": 0,
     "effective": {
       "emulator": {"kind": "classic"},
-      "economy": {"funding": 1000.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "percentAmountToLock": 20.0}
+      "economy": {"funding": 1000.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "entryPct": 20.0}
     },
     "openPositions": [{
       "instrument": "ETH/USDT", "base": 0.05948, "cost": 160.0,
@@ -302,7 +305,7 @@ account:
 
 **What the breakdown is, and what it is not.** It is exact for what was realised. It is not how the
 instrument would have done on its own: its entries depended on what the others had already locked from
-the same account (with `percentAmountToLock: 20`, an entry locks 20 % of the funds but never more than
+the same account (with `entryPct: 20`, an entry locks 20 % of the funds but never more than
 what the others left free, so a full account sizes it smaller), so a different mix of instruments would have sized it differently. It answers which instrument
 adds to the account and which one takes away.
 
@@ -379,7 +382,7 @@ apply is left out; none is ever `null`.
   [`paper` block](#starting-a-run-with-paper-trading) it was started with. It is made of the values and not of the
   text of the request: leaving out a setting that has a default and sending that default give the same value
   (`initialFunding`, the fee rates, `feeLeg`, `accounts`, and `emulator`, where leaving it out is `auto`), and so do
-  two requests that differ in the order of the keys. The exception is `percentAmountToLock`: left out, the size of an
+  two requests that differ in the order of the keys. The exception is `entryPct`: left out, the size of an
   entry depends on the strategy and on the account mode, so it is not the same as sending any value. The
   instruments and sources the run reads are not among its inputs: attaching or detaching them never changes it, and
   it is the same for the whole life of the run, whether it waits or reads any instruments. The
@@ -400,7 +403,7 @@ you start a run with says what you asked for; `effective` says what the account 
 | Field | Notes |
 |---|---|
 | `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the account trades on, with every default filled in. For a run that named none, or left it to its sources (`auto`), the kind that was picked for this account when it opened: `{"kind": "classic"}`, the default execution, on an exchange, and the pool's on a pool |
-| `economy` | `funding` (the account's own `initialFunding`, in its quote currency), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock`: the share of the account each entry locks when the strategy does not size it itself, which is the one of the `paper` block, and without one the default of the account mode (10 on a shared account, `100` with an account per instrument, see [Sizing](#starting-a-run-with-paper-trading)). `buyFee` and `sellFee` are the fees the account is charged: with the `classic` emulator and its default `feeModel`, `fixed`, its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
+| `economy` | `funding` (the account's own `initialFunding`, in its quote currency), `buyFee`, `sellFee`, `feeLeg` and `entryPct`: the share of the account each entry locks when the strategy does not size it itself, which is the one of the `paper` block, and without one the default of the account mode (10 on a shared account, `100` with an account per instrument, see [Sizing](#starting-a-run-with-paper-trading)). `buyFee` and `sellFee` are the fees the account is charged: with the `classic` emulator and its default `feeModel`, `fixed`, its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
 
 With an account per instrument each account has its own `effective`.
 

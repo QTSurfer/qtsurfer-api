@@ -430,7 +430,8 @@ import changes:
 
 `cadence` is optional, and takes the same labels as the cadence of a backtest preparation, for
 tickers and for klines alike: `1s`, `5s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`,
-`12h`, `1d`, `1w` or `1q`. Any other label is `400`, and one your plan does not include is `402`.
+`12h`, `1d`, `1w` or `1q`. Any other label is `400`, and one your plan does not include is `402`. `1w` and
+`1q` bars [open on a Monday](backtest_execute.md#kline-you-choose-the-bar-width).
 Omitted, the dataset gets the plan's default; a plan that includes the native rate of a source gets
 the finest cadence **every part** of the range holds instead. The bars are built from the finest data
 every part of the range holds, so, when the range decides, a range whose

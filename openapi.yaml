@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.106
+  version: 0.128.107
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -2641,7 +2641,7 @@ paths:
         filled in) and the run reproduces the row.
 
         Optionally takes `baseConfig`, the same `SweepBaseConfig` shape `executeSweep` accepts —
-        `initialFunding`, `feeRate`, `percentAmountToLock`, etc. — so the same object can be reused
+        `initialFunding`, `feeRate`, `entryPct`, etc. — so the same object can be reused
         against either endpoint. This endpoint has one effective fee rate rather than a sweep's
         independent buy/sell legs: a `baseConfig` that resolves to different buy/sell rates, or sets
         a non-default `feeLeg`, is rejected with `400` rather than silently collapsed to one side.
@@ -4176,7 +4176,7 @@ paths:
               paper:
                 initialFunding: 1000
                 feeRate: 0.001
-                percentAmountToLock: 20
+                entryPct: 20
       responses:
         '201':
           description: Started — the run's own state, in the sandbox stage (in the live stage for a strategy that has already been through the sandbox), with its `streamUrl` when you asked for a stream
@@ -6006,7 +6006,7 @@ paths:
                         buyFee: 0.001
                         sellFee: 0.001
                         feeLeg: RECEIVED
-                        percentAmountToLock: 20
+                        entryPct: 20
                     openPositions:
                       - instrument: BTC/USDT
                         base: 0.0023
@@ -8808,8 +8808,10 @@ components:
           description: |
             Output bar cadence for the prepared range. Coarser cadences are produced on demand by
             resampling the source and kept for later requests. A target finer
-            than the source, or not an exact multiple of it, returns `400`. What's accepted, and
-            what omitting it means, depends on the source:
+            than the source, or not an exact multiple of it, returns `400`. `1w` and `1q` bars open
+            on a Monday at 00:00 UTC: `1w` is the week an exchange's weekly candle covers, and `1q` is
+            13 of those weeks (91 days), not a calendar quarter. What's accepted, and what omitting
+            it means, depends on the source:
 
             * Managed exchange, `ticker` or `funding` — one of `1s`, `5s`, `1m`, `3m`, `5m`, `15m`,
               `30m`, `1h`, `2h`, `4h`, `8h`, `12h`, `1d`, `1w`, `1q`; any other label returns `400`,
@@ -9098,12 +9100,23 @@ components:
           type: string
           enum: [RECEIVED, QUOTE, BASE]
           default: RECEIVED
+        entryPct:
+          type: number
+          format: double
+          exclusiveMinimum: 0
+          maximum: 100
+          description: >-
+            Share of the account's funds each entry locks, in percent (0-100], never more than the balance that is free.
+            A single backtest and a sweep size entries by it the same way, as live paper does. In a backtest or a sweep,
+            a `lockPcnt` given in the strategy's `params`, or varied by the sweep, wins over it. Omitted, a backtest sizes every entry with
+            everything available.
         percentAmountToLock:
           type: number
           format: double
           exclusiveMinimum: 0
           maximum: 100
-          description: Share of the account's funds each entry locks, in percent (0-100], never more than the balance that is free. Omitted, a backtest sizes every entry with everything available.
+          deprecated: true
+          description: The former name of `entryPct`, still accepted. Sending both is a `400`.
         emulator:
           $ref: '#/components/schemas/ExecutionEmulator'
     ExecutionEmulator:
@@ -9277,7 +9290,7 @@ components:
           type: string
           enum: [RECEIVED, QUOTE, BASE]
           description: The asset the fees are charged in.
-        percentAmountToLock:
+        entryPct:
           type: number
           format: double
           description: >-
@@ -9359,7 +9372,7 @@ components:
             default give the same value (`initialFunding`, the fee rates, `feeLeg`, `accounts`
             and `emulator`, where leaving it out is `auto`), and so do sending the same object
             with its keys in another order and writing `100` or `100.0`. The exception is
-            `percentAmountToLock`: left out, the size of an entry depends on the strategy and on
+            `entryPct`: left out, the size of an entry depends on the strategy and on
             the account mode, so it is not the same as sending any value.
 
             The strategy `params` of the run, its name, its visibility, its stage and the `output`
@@ -12380,7 +12393,8 @@ components:
               asynchronously, not at request time (see `DatasetImportState.error`). On `solana`,
               which has candles only, omitted is the plan's default as candles on every plan.
             * `cex` — one of `1s`, `5s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`,
-              `12h`, `1d`, `1w`, `1q`, whether `dataType` is `ticker` or `klines`. Omitted = the
+              `12h`, `1d`, `1w`, `1q`, whether `dataType` is `ticker` or `klines`. `1w` and `1q` bars
+              open on a Monday, as in a preparation. Omitted = the
               plan's default; on a plan that includes the native rate of a source, the finest
               cadence every part of the range holds.
 
@@ -12955,7 +12969,7 @@ components:
         Paper trading for this run: the fields of a backtest's `baseConfig`, meaning the same, plus
         `output` and `accounts`. An empty object takes every default. A few defaults and limits are
         a paper run's own, and each field says which: the upper bound of `initialFunding`, the
-        default of `percentAmountToLock`, which depends on `accounts`, and what an omitted
+        default of `entryPct`, which depends on `accounts`, and what an omitted
         `emulator` does. `emulator` takes the same object as a sweep's `baseConfig`.
         By default each quote currency the run trades gets its own simulated account, opened with
         `initialFunding` in that currency; with `accounts: instrument` each instrument gets one
@@ -12994,15 +13008,23 @@ components:
           enum: [RECEIVED, QUOTE, BASE]
           default: RECEIVED
           description: Which asset fees are charged in. Case-insensitive on start.
-        percentAmountToLock:
+        entryPct:
           type: number
           format: double
           exclusiveMinimum: 0
           maximum: 100
           description: >-
-            Share of the account's funds each entry locks, in percent, never more than the balance that is free. Omitted, the
+            Share of the account's funds each entry locks, in percent, never more than the balance that is free. Unlike in a
+            backtest, it wins over a `lockPcnt` given in the strategy's `params`. Omitted, the
             strategy's own setting applies, and without one 10% (the whole free balance, as a
             backtest, with `accounts: instrument`, where nothing is shared).
+        percentAmountToLock:
+          type: number
+          format: double
+          exclusiveMinimum: 0
+          maximum: 100
+          deprecated: true
+          description: The former name of `entryPct`, still accepted. Sending both is a `400`.
         output:
           type: string
           enum: [separate, mix]
@@ -13784,7 +13806,7 @@ components:
             - $ref: '#/components/schemas/RunInfoEconomy'
           description: >-
             The funding, fees and sizing of this account, as it applies them. `funding` is the
-            account's own `initialFunding`. `percentAmountToLock` is the share of the account each
+            account's own `initialFunding`. `entryPct` is the share of the account each
             entry locks when the strategy does not size it itself: the one of the `paper` block, and
             without one the default of the account mode, 10 on a shared account and `100`, all that
             is free, on an account per instrument. `buyFee` and `sellFee` are the fees the account

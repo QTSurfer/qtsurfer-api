@@ -7,6 +7,25 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.107] — 2026-12-30
+
+### Changed
+
+- `1w` and `1q` bars open on a Monday at 00:00 UTC, in runs, resampled datasets and candle imports. They opened on a
+  Thursday. A `1w` bar now covers the week an exchange's weekly candle covers; `1q` stays 91 days, now 13 of those weeks,
+  not a calendar quarter. A run at either width gives different bars than before.
+- `percentAmountToLock` is now `entryPct`, in `baseConfig` and in the `paper` block, and responses (`economy`, the
+  `paper` block of a run) say `entryPct`. Requests may still use the old name, which is deprecated; sending both is a `400`.
+
+### Fixed
+
+- A candle dataset whose weekly rows open on a Monday lost its first bar and dated the rest four days early.
+- A single backtest sizes each entry with `entryPct`, as a sweep and live paper do. It took it as the whole budget of the
+  strategy, so a strategy holding several entries invested less than in a sweep. Its results change.
+- A sweep that varies `lockPcnt` while `baseConfig` names a share now runs each value of the axis; the share of
+  `baseConfig` was applied over it and every run came out the same. A `lockPcnt` in the `params` of a single backtest
+  wins over `baseConfig` too.
+
 ### Documentation
 
 - The sweep guide says how to reach the run of a vector at each offset from a group with `offsets`, and its example of entries

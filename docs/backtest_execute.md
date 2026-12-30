@@ -55,6 +55,10 @@ A kline run reads bars of exactly the `cadence` you prepared at — from the fin
 the strategy itself might suggest. The same strategy can therefore be run at several cadences by preparing the range once per
 cadence. A label that is not a whole number of seconds is `400` at prepare.
 
+`1w` and `1q` bars open on a Monday at 00:00 UTC, wherever the platform builds them: a run over an exchange
+or over your own data, and a candle import. A `1w` bar covers the week an exchange's weekly candle covers;
+`1q` is 13 of those weeks (91 days), not a calendar quarter.
+
 ```bash
 curl -X POST https://api.qtsurfer.net/v1/backtest/binance/kline/prepare \
   -H "Authorization: Bearer $TOKEN" \
@@ -388,7 +392,7 @@ With a `baseConfig` override (capital and position size, instead of the platform
 curl -X POST https://api.qtsurfer.net/v1/backtest/binance/ticker/execute \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"prepareJobId":"5ikYAMIO...","strategyId":"2ul144qe9tlwzu5anhwvc6","baseConfig":{"initialFunding":1000,"percentAmountToLock":10}}'
+  -d '{"prepareJobId":"5ikYAMIO...","strategyId":"2ul144qe9tlwzu5anhwvc6","baseConfig":{"initialFunding":1000,"entryPct":10}}'
 # → 202 {"jobId": "7pQx91Ab..."}
 ```
 
@@ -471,7 +475,7 @@ request next to them. A field that does not apply is left out; none is ever `nul
 | `apiVersion` | the version of the API that accepted the request |
 | `contractVersion` | the version of this contract that the API implemented when it accepted the request |
 | `emulator` | the [execution emulator](backtest_sweep.md#execution-emulator) the run traded on. Always there: `{"kind": "classic"}` when the request named none, which is the default execution. The top-level `emulator` is the same object and is absent when the request named none |
-| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is), `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
+| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is), `buyFee`, `sellFee`, `feeLeg` and `entryPct` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool (`amm`, or `auto` with `venue: dex`) brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE` |
 | `firstDataAt` | the instant of the first data point the strategy was given, epoch milliseconds like `attachedAt`. With a [late attach](#attaching-late-as-live-does) it is the first point at or after the cut. Absent while the run has read no data |
 | `configHash` | a fingerprint of the configuration: `sha256:` and 64 lower case hexadecimal digits |
 
@@ -481,7 +485,7 @@ request next to them. A field that does not apply is left out; none is ever `nul
   "apiVersion": "x.y.z",
   "contractVersion": "x.y.z",
   "emulator": {"kind": "classic"},
-  "economy": {"funding": 100.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "percentAmountToLock": 100.0},
+  "economy": {"funding": 100.0, "buyFee": 0.001, "sellFee": 0.001, "feeLeg": "RECEIVED", "entryPct": 100.0},
   "firstDataAt": 1765967042000,
   "configHash": "sha256:0f2b8c6e4a1d93b7c5e0a8f4d2b6c1e97a3f5d8b0c2e4a6f8b1d3c5e7a9f0b24"
 }
