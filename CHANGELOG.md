@@ -7,6 +7,28 @@ pre-1.0, its version follows the version in `openapi.yaml`.
 
 ## [Unreleased]
 
+## [0.128.108] — 2026-12-30
+
+### Added
+
+- `initialFunding` can name an amount per quote currency, `{"SOL": 10, "WETH": 0.5}`, in the `baseConfig` of a
+  backtest, a sweep and a sweep group, and in the `paper` block of a live run. A number still works. A `paper`
+  block is returned with the form it was given in, so `initialFunding` there can be a number or an object.
+- Each entry of a sweep group's `datasets` says its `currency` and `funding`.
+- A paper account lists the positions it lost in `lostPositions`.
+- With `initialFunding` by currency, an instrument quoted in a currency with no amount is left out of the
+  paper simulation and the others go on: the paper read lists it in `unfunded`, and with `output: mix`
+  each of its `BUY` or `SELL` hints is answered with a `refused` item.
+
+### Changed
+
+- A sweep group whose datasets start with different amounts has no `funding` in `runInfo.economy`.
+
+### Documentation
+
+- A position open at a restart can be lost, not always: the platform keeps it when it can rebuild it.
+- `gaps` of a paper account counts positions lost, one per instrument each time.
+
 ## [0.128.107] — 2026-12-30
 
 ### Changed

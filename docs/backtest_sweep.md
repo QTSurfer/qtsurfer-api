@@ -90,12 +90,27 @@ Applied identically to every trial in the sweep.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `initialFunding` | number > 0 | `100` | |
+| `initialFunding` | number > 0, or an object | `100` | [by currency](#funds-by-currency) |
 | `feeRate` | number ≥ 0 | `0.001` | |
 | `buyFeeRate` / `sellFeeRate` | number ≥ 0 | — | override `feeRate` per side |
 | `feeLeg` | `RECEIVED` \| `QUOTE` \| `BASE` | `RECEIVED` | |
 | `entryPct` | number, 0 < n ≤ 100 | — | share of the account's funds each entry locks, in percent. Left out, an entry locks everything that is free. A `lockPcnt` in the sweep's axes, or in the `params` of a single backtest, wins over it. `percentAmountToLock` is its former name, still accepted; sending both is a `400`. A live run's [`paper` block](live_paper.md#starting-a-run-with-paper-trading) has a default of its own |
 | `emulator` | object `{kind, params}` | — | how orders are filled, see [Execution emulator](#execution-emulator) |
+
+#### Funds by currency
+
+The same number is a very different book on instruments quoted in different currencies, so `initialFunding`
+can also name an amount for each quote currency, in the `baseConfig` of a backtest, a sweep or a sweep group:
+
+```json
+"baseConfig": {"initialFunding": {"USDT": 1000, "BTC": 0.02}}
+```
+
+Each run takes the amount of its instrument's quote currency: 1000 USDT on `BTC/USDT`, 0.02 BTC on `ETH/BTC`.
+Nothing is converted. Currencies are matched whatever their case. A request that reads an instrument the object
+names no amount for is a `400` that names the currency; an empty object, a currency named twice or an amount
+that is not above zero are `400` too. An amount no instrument of the request uses changes nothing: it is the
+same request without it.
 
 #### Execution emulator
 
@@ -599,7 +614,7 @@ in the result of a [group](#reading-a-group). A field that does not apply is lef
 | `apiVersion` | the version of the API that accepted the request |
 | `contractVersion` | the version of this contract that the API implemented when it accepted the request |
 | `emulator` | the [execution emulator](#execution-emulator) the run traded on. Always there: `{"kind": "classic"}` when the request named none, which is the default execution. For a sweep it can be the emulator as the request named it until the first run has finished, and is the one the engine resolved, every default filled in, from then on |
-| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is), `buyFee`, `sellFee`, `feeLeg` and `entryPct` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE`. In a sweep, a field that a parameter of the plan sets for each run (`lockPcnt`, `amnt`, `backtestFunding`, `backtestFeeRate`, `backtestBuyFeeRate`, `backtestSellFeeRate`, `backtestFeeLeg`) is left out: the runs differ in it |
+| `economy` | the funding and fees the run used, every default filled in: `funding` (in the quote currency of the instrument, as `initialFunding` is; a group whose datasets started with different amounts has none here), `buyFee`, `sellFee`, `feeLeg` and `entryPct` (`100` when the request set none, which locks everything that is free). The fees are the ones charged. With the `classic` emulator (which `auto` with `venue: cex` stands for) and its default `feeModel`, `fixed`, they are its own `buyFeeRate` and `sellFeeRate` when its `params` give them, and otherwise the rate the run has for that side. With a `feeModel` that has no rate per side (`makerTaker`) there is no `buyFee` or `sellFee`: the `params` of the `emulator` hold the fees. An emulator that prices a pool brings its own fees, so it has no `buyFee` or `sellFee` and its `feeLeg` is `QUOTE`. In a sweep, a field that a parameter of the plan sets for each run (`lockPcnt`, `amnt`, `backtestFunding`, `backtestFeeRate`, `backtestBuyFeeRate`, `backtestSellFeeRate`, `backtestFeeLeg`) is left out: the runs differ in it |
 | `firstDataAt` | the instant of the first data point the strategy was given, epoch milliseconds like `attachedAt`. Only in the result of a [backtest](backtest_execute.md#run-info); a sweep and a group do not carry it |
 | `configHash` | a fingerprint of the configuration: `sha256:` and 64 lower case hexadecimal digits |
 
@@ -948,6 +963,10 @@ are added, moved out, uploaded again. The group does not. It runs the versions i
 the collection later is not in it, and the same collection submitted again is a new group if its datasets
 are not the same.
 
+Each dataset also says the `currency` it is counted in, its instrument's quote, and the `funding` each of its
+runs started with, when the quote currency can be told from the instrument. `funding` is left out when the plan
+varies `backtestFunding`, as the runs did not share one.
+
 Each dataset in the list carries `requestId` and `sweepId`: the prepare the dataset's own sweep runs on and
 the sweep itself, an ordinary one over the whole grid. See [Drilling down into one
 dataset](#drilling-down-into-one-dataset).
@@ -1078,7 +1097,7 @@ Each leaderboard entry is one parameter vector, scored over the datasets that ha
 - **`totalPnlPct`** adds `pnlPct` over the entries only, in percent points: it is not compounded.
 - **Why `pnlPct` and not `pnl`.** A collection mixes instruments, and `pnl` is in the currency each one is
   quoted in, so it cannot be added up across datasets. `pnlPct` is a percentage of the funds the run started
-  with, and every dataset starts with the same `baseConfig`, so it can. Every sum in a group is of `pnlPct`.
+  with, each dataset against its own, so it can. Every sum in a group is of `pnlPct`.
   `pnl` is in `byDataset`, to be read one dataset at a time.
 
 #### Ranking

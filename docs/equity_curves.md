@@ -238,7 +238,8 @@ guard. What differs is that the curve is live and what rides beside it:
   while positions are open, the value marked to market.
 - **`currency` and `gaps` come beside the curve.** `currency` is the account (accounts are never
   summed; it may be left out only when the run has a single account). `gaps` lists, as epoch
-  milliseconds, the moments open positions were lost because the run was restarted or promoted with them open. A
+  milliseconds, the moments open positions were lost because the run was restarted or promoted with them open, one
+  per position lost, so a moment repeats when several were lost at once. A
   gap is not a point of the curve and `meta` does not count it.
 - **An instrument's own curve.** `?instrument=BTC/USDT` answers that instrument's cumulative realised
   PnL from 0, a point at each of its closed trades, in this same shape and with the same options.

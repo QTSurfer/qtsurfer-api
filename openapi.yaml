@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: QTSurfer API
   summary: QTSurfer backend services API
-  version: 0.128.107
+  version: 0.128.108
   contact:
     name: QTSurfer Support
     email: support@qtsurfer.com
@@ -9074,15 +9074,35 @@ components:
             step: 1
           useTrendFilter:
             values: [true, false]
+    FundingByCurrency:
+      type: object
+      description: |
+        Funds by quote currency, in place of one number. Each key is a quote currency and its value the
+        amount, in that currency, for what is quoted in it: `{"SOL": 10, "WETH": 0.5}` gives 10 SOL to
+        what is quoted in SOL and 0.5 WETH to what is quoted in WETH. Nothing is converted. Currencies
+        are matched whatever their case; naming one twice is refused.
+      minProperties: 1
+      additionalProperties:
+        type: number
+        format: double
+        exclusiveMinimum: 0
+      example:
+        SOL: 10
+        WETH: 0.5
     SweepBaseConfig:
       type: object
       properties:
         initialFunding:
-          type: number
-          format: double
-          exclusiveMinimum: 0
+          description: |
+            The funds the run starts with, in the quote currency of the instrument it trades. A number,
+            or an amount per quote currency: each run takes the amount of its instrument's quote
+            currency, and a request that reads an instrument the object names no amount for is a `400`.
           default: 100
-          description: The funds the run starts with, in the quote currency of the instrument it trades.
+          oneOf:
+            - type: number
+              format: double
+              exclusiveMinimum: 0
+            - $ref: '#/components/schemas/FundingByCurrency'
         feeRate:
           type: number
           format: double
@@ -9271,7 +9291,10 @@ components:
             The funds the run started with, in the quote currency of the instrument it traded: a
             funding of `100` is 100 units of that currency (USDT on `BTC/USDT`, SOL on a pool quoted
             in SOL), so the same number is a different amount on a pair quoted in another currency.
-            For a paper account, its own quote currency.
+            For a paper account, its own quote currency. When `initialFunding` was given by currency
+            it is the amount of the instrument's quote currency; the `runInfo` of a sweep group has
+            none when its datasets started with different amounts, and each entry of `datasets` says
+            its own.
         buyFee:
           type: number
           format: double
@@ -9373,7 +9396,9 @@ components:
             and `emulator`, where leaving it out is `auto`), and so do sending the same object
             with its keys in another order and writing `100` or `100.0`. The exception is
             `entryPct`: left out, the size of an entry depends on the strategy and on
-            the account mode, so it is not the same as sending any value.
+            the account mode, so it is not the same as sending any value. An `initialFunding` given
+            by currency is not the same configuration as a number, even when every account gets
+            that number.
 
             The strategy `params` of the run, its name, its visibility, its stage and the `output`
             of its `paper` block are not among its inputs, nor are the versions of the engine, the
@@ -10821,6 +10846,19 @@ components:
           format: date-time
           description: End of the version's data, where the sweep of this dataset ends.
           example: "2026-03-07T00:00:00Z"
+        currency:
+          type: string
+          description: >-
+            The quote currency of the dataset's instrument, the one its `pnl` and `funding` are
+            counted in. Absent when it cannot be told from the instrument.
+          example: USDT
+        funding:
+          type: number
+          format: double
+          description: >-
+            The funds each run of this dataset started with, in `currency`. Absent with it, and when
+            the plan varies `backtestFunding`, as the runs did not share one.
+          example: 1000
         requestId:
           type: string
           description: >-
@@ -12978,15 +13016,28 @@ components:
         in; `accounts` is returned when the request gave it.
       properties:
         initialFunding:
-          type: number
-          format: double
-          exclusiveMinimum: 0
-          maximum: 1000000000
-          default: 100
-          description: >-
+          description: |
             Starting capital of each account, in that account's own quote currency. With `accounts:
             instrument` it is the capital of EACH instrument's account: it is never the run's total
             capital and accounts are never added together.
+
+            A number, or an amount per quote currency: each account takes the amount of its own. Every
+            instrument a source of a centralised exchange names must have one, at the start and at an
+            attach, or it is a `400`, and so is such a source with `*`, which names none. The quote currency of a pool is known only when the pool answers:
+            an instrument quoted in one with no amount is left out of the paper simulation, the others
+            go on, and `GET /live/{runId}/paper` lists it in `unfunded`. As returned on a run, it has
+            the form it was given in.
+          default: 100
+          oneOf:
+            - type: number
+              format: double
+              exclusiveMinimum: 0
+              maximum: 1000000000
+            - allOf:
+                - $ref: '#/components/schemas/FundingByCurrency'
+              additionalProperties:
+                type: number
+                maximum: 1000000000
         feeRate:
           type: number
           format: double
@@ -13710,6 +13761,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LivePaperAccount'
+        unfunded:
+          type: array
+          maxItems: 100
+          description: >-
+            Instruments the paper simulation leaves out because `initialFunding`, given by currency,
+            names no amount for the currency they are quoted in. Listed from their first `BUY` or `SELL`
+            hint, newest first, at most the 100 most recent. Absent when there is none.
+          items:
+            $ref: '#/components/schemas/LivePaperUnfunded'
     LivePaperAccount:
       type: object
       required: [currency, initialFunding, equity, realisedPnl, trades, gaps, openPositions]
@@ -13765,7 +13825,18 @@ components:
           description: Closed trades.
         gaps:
           type: integer
-          description: Times open positions were lost because the run was restarted, or promoted from the sandbox to `live`, with them open.
+          description: >-
+            Open positions lost because the run was restarted, or promoted from the sandbox to
+            `live`, with them open: one per instrument each time.
+        lostPositions:
+          type: array
+          maxItems: 100
+          description: >-
+            The positions `gaps` counts, by name, newest first: at most the 100 most recent. Absent
+            when there is none to name. Positions lost before the platform began to keep this are
+            not named.
+          items:
+            $ref: '#/components/schemas/LivePaperLostPosition'
         openPositions:
           type: array
           items:
@@ -13889,6 +13960,40 @@ components:
             The KPIs of this instrument's closed trades alone, with the account's `initialFunding`
             as the capital (so `pnlTotalPercent` equals `contributionPct`). Absent until its first
             closed trade.
+    LivePaperLostPosition:
+      type: object
+      required: [instrument, base, cost, lostAtMs]
+      properties:
+        instrument:
+          type: string
+          example: BTC/USDT
+        base:
+          type: number
+          format: double
+          description: Amount it held, in the base asset.
+        cost:
+          type: number
+          format: double
+          description: What it had cost, in the account's currency.
+        lostAtMs:
+          type: integer
+          format: int64
+          description: Market time (epoch ms) at which it was reported lost.
+    LivePaperUnfunded:
+      type: object
+      required: [instrument, currency, sinceMs]
+      properties:
+        instrument:
+          type: string
+          example: WETH/USDG
+        currency:
+          type: string
+          description: The currency it is quoted in, which has no amount.
+          example: USDG
+        sinceMs:
+          type: integer
+          format: int64
+          description: Market time (epoch ms) of the first `BUY` or `SELL` hint left out.
     LivePaperPosition:
       type: object
       required: [instrument, base, cost]
@@ -14033,7 +14138,8 @@ components:
               type: array
               description: >-
                 Market times (epoch ms, oldest first) at which open positions were lost because the
-                run was restarted or promoted with them open. A gap is not a point of the curve and is not
+                run was restarted or promoted with them open. One per position
+                lost, so a time repeats when several were lost at once. A gap is not a point of the curve and is not
                 counted in `meta`.
               items:
                 type: integer
@@ -14601,7 +14707,7 @@ components:
           description: '`paper` items appear only for a run whose `paper.output` is `mix`; they are not relayed over the WebSocket channel. `system` is what a strategy tells the platform that runs it, today a request to detach a source (see "A strategy that leaves a source" in the Live execution guide): `GET /live/{runId}/signals` returns it only when `type` asks for it, and the WebSocket channel never carries it.'
         kind:
           type: ['string', 'null']
-          description: '`BUY`/`SELL` for a `hint`, the command name for a `command`, `DETACH` for a `system`; for `paper`, what the item is: `fill`, `trade`, `equity`, `mark`, `kpi` or `gap`. Absent otherwise.'
+          description: '`BUY`/`SELL` for a `hint`, the command name for a `command`, `DETACH` for a `system`; for `paper`, what the item is: `fill`, `trade`, `equity`, `mark`, `kpi`, `gap` or `refused`. Absent otherwise.'
         eventTsMs:
           type: integer
           format: int64

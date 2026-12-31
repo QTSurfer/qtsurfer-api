@@ -44,7 +44,7 @@ only a live run has. Three defaults and limits are a paper run's own, said where
 
 | field | default | meaning |
 |---|---|---|
-| `initialFunding` | `100` | Starting capital of each account, in that account's quote currency. At most 1,000,000,000, a bound that `baseConfig.initialFunding` of a backtest does not have. With `accounts: instrument` it is the capital of EACH instrument's account, never the run's total. |
+| `initialFunding` | `100` | Starting capital of each account, in that account's quote currency: a number, or [an amount per currency](#funds-by-currency). At most 1,000,000,000, a bound that `baseConfig.initialFunding` of a backtest does not have. With `accounts: instrument` it is the capital of EACH instrument's account, never the run's total. |
 | `feeRate` | `0.001` | Fee rate for both sides (0.001 = 0.1%). |
 | `buyFeeRate` / `sellFeeRate` | `feeRate` | Per-side rates; override `feeRate`. |
 | `feeLeg` | `RECEIVED` | Which asset fees are charged in: `RECEIVED`, `QUOTE` or `BASE`. |
@@ -152,6 +152,35 @@ there is no conversion between currencies.
 Pairs that share an account share its balance: sizing is always a share of what that account still
 has free.
 
+### Funds by currency
+
+The same number is a very different book in two currencies, so `initialFunding` can also name an
+amount for each quote currency:
+
+```json
+"paper": {"initialFunding": {"USDT": 1000, "BTC": 0.02}}
+```
+
+With `["BTC/USDT", "ETH/BTC"]` the `USDT` account opens with 1000 USDT and the `BTC` account with
+0.02 BTC. Nothing is converted. It works the same with `"accounts": "instrument"`: each account takes
+the amount of its own quote currency.
+
+- **Every instrument named needs an amount**, at the start and at an
+  [attach](live.md#attaching-and-detaching-a-source), or the request is a `400` that names the currency. A
+  source of a centralised exchange with `*` names no instrument, so it is refused with amounts by currency.
+- **A pool says its quote currency only when it answers**, so a run on pools is not checked at the
+  start. An instrument quoted in a currency with no amount is left out of the simulation: no account is
+  opened for it, nothing is filled and the others go on. Name every quote currency your pools can have.
+
+What was left out is listed on the run, from its first `BUY` or `SELL` hint, newest first and at most 100:
+
+```json
+"unfunded": [{"instrument": "WETH/USDG", "currency": "USDG", "sinceMs": 1758330010000}]
+```
+
+It is absent when nothing was left out. With [`output: mix`](#output-separate-or-mix) each `BUY` or `SELL` hint of
+such an instrument is also answered with a `refused` item.
+
 ### One account per instrument
 
 With `"accounts": "instrument"` in the `paper` block, each instrument gets an account of its own
@@ -239,7 +268,8 @@ GET /v1/live/6TzAPiPpsOWwBLdLBZCxwH/paper
 | `unrealisedPnl` | What its open positions are worth over their cost as of the last mark, in the account's currency: the sum of `unrealisedPnl` over `openPositions`. `0` when it holds nothing. Absent while any of its positions has no current mark. |
 | `totalPnl` | `realisedPnl` plus `unrealisedPnl`; absent when `unrealisedPnl` is. When `equityKind` is `mark` and it is present, it is `equity` minus `initialFunding`. |
 | `trades` | Closed trades. |
-| `gaps` | Times open positions were lost because the run was restarted, or promoted from the sandbox to `live`, with them open (see [Gaps](#gaps)). |
+| `gaps` | Open positions lost because the run was restarted, or promoted from the sandbox to `live`, with them open: one per instrument each time (see [Gaps](#gaps)). |
+| `lostPositions` | Those positions by name, newest first, at most 100: `instrument`, `base`, `cost` and `lostAtMs`. Absent when there is none to name. |
 | `openPositions` | What is held now: `base` in the base asset, `cost` in the account's currency. It is valued as it stands at its instrument's price in the account's latest mark: `markPrice` (that price), `markedAtMs` (when) and `unrealisedPnl` (`base` times `markPrice`, minus `cost`). Only a position whose instrument was not in that mark (opened since) has none of those three, until the next one. |
 | `kpi` | The same KPIs a backtest reports, over the trades closed so far; absent until the first one. |
 | `effective` | What the account trades on, with every default filled in: its `emulator` and its `economy`. See [Run info](#run-info). Absent for an account that has not recorded it. |
@@ -383,7 +413,9 @@ apply is left out; none is ever `null`.
   text of the request: leaving out a setting that has a default and sending that default give the same value
   (`initialFunding`, the fee rates, `feeLeg`, `accounts`, and `emulator`, where leaving it out is `auto`), and so do
   two requests that differ in the order of the keys. The exception is `entryPct`: left out, the size of an
-  entry depends on the strategy and on the account mode, so it is not the same as sending any value. The
+  entry depends on the strategy and on the account mode, so it is not the same as sending any value. An
+  `initialFunding` given [by currency](#funds-by-currency) is not the same configuration as a number, even when
+  every account gets that number. The
   instruments and sources the run reads are not among its inputs: attaching or detaching them never changes it, and
   it is the same for the whole life of the run, whether it waits or reads any instruments. The
   strategy `params` of the run, its name, its visibility, its stage and the `output` of its `paper` block are not
@@ -912,10 +944,11 @@ shortened here to `…`. `kind` says what the item is:
 | `kpi` | after each closed trade | `null` | `currency` and the KPIs of [Reading an account](#reading-an-account) |
 | `mark` | periodically while positions are open | `null` | `currency`, `equity`, `realisedPnl`, `unrealisedPnl`, `openPositions` (how many) and `positions`, one entry per open position: `instrument`, `base`, `cost`, `markPrice`, `unrealisedPnl` (their `unrealisedPnl` add up to the mark's) |
 | `gap` | open positions lost at a restart or a promotion | the pair | `currency`, `base`, `cost` |
+| `refused` | a `BUY` or `SELL` hint of an instrument whose quote currency has [no amount](#funds-by-currency) | the pair | `side` (`buy`/`sell`), `currency`, `reason` (`NO_FUNDING`) |
 
 `equity`, `kpi` and `mark` are about a whole account, so their `instrument` is `null` and
 `data.currency` names the account. `type` combines with `instrument`:
-`?type=paper&instrument=ETH/USDT` returns the fills, trades and gaps of that pair only.
+`?type=paper&instrument=ETH/USDT` returns the fills, trades, gaps and refused hints of that pair only.
 
 Paper items are kept with the run's signals, under the same moving window, but they are **never
 pushed over the WebSocket channel**, whatever `relay` says. For the complete, permanent record use
@@ -925,18 +958,29 @@ the paper routes.
 
 A run can be restarted by the platform, for instance when a new version is deployed. Its paper trading carries
 on from its record: closed trades, realised PnL, equity curve and KPIs are all kept, and nothing is
-counted twice. Positions that were **open** at the restart, and any pending orders, cannot be carried
-over: each open position is reported as a `gap`, with what it held, and is no longer counted.
+counted twice. Positions that were **open** at the restart, and any pending orders, **can be lost**. The
+platform keeps them when it can rebuild them exactly, by running the strategy again over the data since
+the run started, which is only possible for a run that started recently and has had no gap. When they
+are not kept, each open position is reported as a `gap`, with what it held, and is no longer counted.
 
 ```json
 "gaps": [1758333600000]
 ```
 
 A gap is not a point of the curve: the curve lists its time in `gaps`, and the account's `gaps`
-counts them. **On a shared account, which instrument it was about is said only in a `mix` run.** With `output: separate` and
-`accounts: currency`, `gaps` holds the count and the times of the account and no instrument: nothing
-in `GET /live/{runId}/paper` or in the curve names the pair, and the curve of one instrument has an empty `gaps`. With
-`output: mix` the matching signal names the pair and what was held:
+counts them.
+
+**The account names what was lost** in `lostPositions`: one entry per position, newest first, with the
+`instrument`, the `base` it held, what it had `cost` and when, `lostAtMs`:
+
+```json
+"lostPositions": [{"instrument": "ETH/USDT", "base": 0.05948, "cost": 160.0, "lostAtMs": 1758333600000}]
+```
+
+It is there only when there is something to name, it holds the 100 most recent (`gaps` counts them all),
+and positions lost before the platform began to keep this are not named. The curve names no pair: on a
+shared account the curve of one instrument has an empty `gaps`. With `output: mix` the matching signal
+names the pair and what was held too:
 
 ```json
 {"type": "paper", "kind": "gap", "instrument": {"exchange": "binance", "segment": "spot", "symbol": "ETH/USDT"},
@@ -952,6 +996,8 @@ account executed. A `BUY` hint followed by a `SELL` hint, with no closed trade a
 from a position lost in a gap: the `SELL` then finds nothing to close, it produces no paper item, and the hint is still
 published. Compare the `eventTsMs` of the hints with the times in the account's `gaps`, which are market times too. An
 order that the pool of an `amm` emulator refuses is not reported either, as [above](#execution-emulator).
+A hint on an instrument [left out for lack of funds](#funds-by-currency) is not executed, and that one
+is reported.
 
 A source that is [detached](live.md#attaching-and-detaching-a-source) while the run goes on reports a gap the same way: each
 position that was open in one of that source's instruments is a `gap` and is no longer counted, and the run's other

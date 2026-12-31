@@ -244,6 +244,9 @@ are `400`.
 "baseConfig": {"initialFunding": 1, "emulator": {"kind": "amm", "params": {"pool": "pumpCurve"}}}
 ```
 
+`initialFunding` can also be [an amount per quote currency](backtest_sweep.md#funds-by-currency), and the run
+takes the one of its instrument.
+
 The account starts with `initialFunding` and nothing else enters or leaves it during the run: there are no deposits and no
 withdrawals, so a plan that adds money every month cannot be represented. Funding the whole plan from the start measures
 something else, an account funded once.
